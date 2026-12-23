@@ -1,0 +1,460 @@
+name: Build KuraStream Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'URL backend API KuraStream (biarkan default jika belum punya backend sendiri)'
+        required: false
+        default: 'https://wajikanime-stream.ai.studio'
+        type: string
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Build latest KuraStream UI bundle
+        env:
+          INPUT_API_BASE_URL: ${{ inputs.api_base_url }}
+        run: |
+          API_BASE="${INPUT_API_BASE_URL:-https://wajikanime-stream.ai.studio}"
+          API_BASE="$(echo "$API_BASE" | sed 's:/*$::')"
+          echo "Memakai API backend: $API_BASE"
+          npm install --legacy-peer-deps
+          VITE_API_BASE_URL="$API_BASE" npm run build
+
+      - name: Create Capacitor Android shell with bundled latest UI
+        run: |
+          rm -rf android-shell
+          mkdir -p android-shell/www
+          cp -r dist/. android-shell/www/
+
+          node -e '
+            const fs = require("fs");
+
+            fs.writeFileSync("android-shell/package.json", JSON.stringify({
+              name: "kurastream-android-shell",
+              private: true,
+              version: "2.0.0"
+            }, null, 2));
+
+            fs.writeFileSync("android-shell/capacitor.config.json", JSON.stringify({
+              appId: "app.kurastream.mobile",
+              appName: "KuraStream",
+              webDir: "www",
+              backgroundColor: "#07070B",
+              server: {
+                androidScheme: "https",
+                hostname: "localhost"
+              },
+              plugins: {
+                FirebaseAuthentication: {
+                  skipNativeAuth: true,
+                  providers: ["google.com"]
+                },
+                StatusBar: {
+                  overlaysWebView: false,
+                  style: "DARK",
+                  backgroundColor: "#07070B"
+                },
+                CapacitorHttp: {
+                  enabled: false
+                }
+              },
+              android: {
+                allowMixedContent: true,
+                backgroundColor: "#07070B",
+                adjustMarginsForEdgeToEdge: "force"
+              }
+            }, null, 2));
+          '
+
+      - name: Install Capacitor plugins and add Android project
+        working-directory: android-shell
+        run: |
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor-firebase/authentication@7 @capacitor/status-bar@7 @capacitor/screen-orientation@7
+          npx cap add android
+          node -e '
+            const fs = require("fs");
+            const varsPath = "android/variables.gradle";
+            if (fs.existsSync(varsPath)) {
+              let content = fs.readFileSync(varsPath, "utf8");
+              if (!content.includes("rgcfaIncludeGoogle")) {
+                content = content.replace(/ext\s*\{/, "ext {\n    rgcfaIncludeGoogle = true");
+                fs.writeFileSync(varsPath, content);
+              }
+            }
+
+            // Ensure status bar and navigation bar stay dark and never overlap the WebView (Android 15/16)
+            const stylesPath = "android/app/src/main/res/values/styles.xml";
+            if (fs.existsSync(stylesPath)) {
+              let styles = fs.readFileSync(stylesPath, "utf8");
+              if (!styles.includes("xmlns:tools")) {
+                styles = styles.replace("<resources>", "<resources xmlns:tools=\"http://schemas.android.com/tools\">");
+              }
+              const items = [
+                "<item name=\"android:statusBarColor\">#07070B</item>",
+                "<item name=\"android:navigationBarColor\">#07070B</item>",
+                "<item name=\"android:windowLightStatusBar\">false</item>",
+                "<item name=\"android:windowOptOutEdgeToEdgeEnforcement\" tools:ignore=\"NewApi\">true</item>"
+              ];
+              for (const item of items) {
+                const key = item.match(/name="([^"]+)"/)[1];
+                if (!styles.includes(key)) {
+                  styles = styles.replace(/(<style[^>]*name="AppTheme\.NoActionBar"[^>]*>)/, `$1\n        ${item}`);
+                }
+              }
+              fs.writeFileSync(stylesPath, styles);
+            }
+
+            // Allow free landscape rotation for anime playback without reloading the WebView
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            if (fs.existsSync(manifestPath)) {
+              let manifest = fs.readFileSync(manifestPath, "utf8");
+              manifest = manifest.replace(/\s*android:screenOrientation="portrait"/g, "");
+              if (!manifest.includes("android:configChanges=")) {
+                manifest = manifest.replace(
+                  /(<activity[^>]*MainActivity"[^>]*)/,
+                  "$1 android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation\""
+                );
+              }
+              fs.writeFileSync(manifestPath, manifest);
+            }
+          '
+          npx cap sync android
+
+      - name: Apply KuraStream Android app icon (all densities + adaptive icon)
+        run: |
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          fi
+
+          RES_DIR="android-shell/android/app/src/main/res"
+          SRC_FULL="public/pwa-512x512.png"
+          SRC_MASK="public/pwa-maskable-512x512.png"
+
+          if [ ! -f "$SRC_FULL" ] || [ ! -f "$SRC_MASK" ]; then
+            echo "::error::Asset ikon KuraStream tidak ditemukan di public/."
+            exit 1
+          fi
+
+          # Remove default Capacitor vector launcher drawables so our adaptive icon always wins
+          rm -f "$RES_DIR/drawable/ic_launcher_background.xml" \
+                "$RES_DIR/drawable-v24/ic_launcher_foreground.xml" \
+                "$RES_DIR/drawable/ic_launcher_foreground.xml"
+
+          # Generate legacy square, round, and adaptive foreground mipmaps for mdpi..xxxhdpi
+          for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+            IFS=':' read -r DENSITY LEGACY_PX FG_PX <<< "$spec"
+            OUT_DIR="$RES_DIR/mipmap-$DENSITY"
+            mkdir -p "$OUT_DIR"
+
+            convert "$SRC_FULL" -resize "${LEGACY_PX}x${LEGACY_PX}" -strip "$OUT_DIR/ic_launcher.png"
+
+            HALF=$((LEGACY_PX / 2))
+            convert "$SRC_FULL" -resize "${LEGACY_PX}x${LEGACY_PX}" -alpha set \
+              \( -size "${LEGACY_PX}x${LEGACY_PX}" xc:none -fill white -draw "circle ${HALF},${HALF} ${HALF},0" \) \
+              -compose DstIn -composite -strip "$OUT_DIR/ic_launcher_round.png"
+
+            convert "$SRC_MASK" -resize "${FG_PX}x${FG_PX}" -background '#07070B' -gravity center -extent "${FG_PX}x${FG_PX}" -strip "$OUT_DIR/ic_launcher_foreground.png"
+          done
+
+          # Avoid duplicate ic_launcher_background color declarations in colors.xml
+          if [ -f "$RES_DIR/values/colors.xml" ]; then
+            sed -i '/name="ic_launcher_background"/d' "$RES_DIR/values/colors.xml"
+          fi
+
+          mkdir -p "$RES_DIR/values" "$RES_DIR/mipmap-anydpi-v26"
+          cat > "$RES_DIR/values/ic_launcher_background.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#07070B</color>
+          </resources>
+          EOF
+
+          cat > "$RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
+
+          cat > "$RES_DIR/mipmap-anydpi-v26/ic_launcher_round.xml" <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+          </adaptive-icon>
+          EOF
+
+          echo "Ikon aplikasi KuraStream (mdpi..xxxhdpi + adaptive icon) berhasil dipasang!"
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            echo "- **Ikon Aplikasi APK:** ✅ Ikon KuraStream terpasang (semua resolusi mdpi–xxxhdpi + adaptive icon #07070B)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Write and validate google-services.json if secret is set
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            node -e '
+              const fs = require("fs");
+              const gsPath = "android-shell/android/app/google-services.json";
+              const cfgPath = "firebase-applet-config.json";
+              const stringsPath = "android-shell/android/app/src/main/res/values/strings.xml";
+              const summary = process.env.GITHUB_STEP_SUMMARY;
+              const notes = [];
+              const raw = (process.env.GOOGLE_SERVICES_JSON || "").replace(/^\uFEFF/, "").trim();
+              let gs;
+              try {
+                gs = JSON.parse(raw);
+              } catch (err) {
+                console.error("::error::Secret GOOGLE_SERVICES_JSON bukan JSON valid:", err.message);
+                process.exit(1);
+              }
+              fs.writeFileSync(gsPath, JSON.stringify(gs, null, 2));
+              const projectId = gs?.project_info?.project_id || "";
+              const clients = Array.isArray(gs?.client) ? gs.client : [];
+              const allPackages = clients
+                .map((c) => c?.client_info?.android_client_info?.package_name)
+                .filter(Boolean);
+              const appClient = clients.find(
+                (c) => c?.client_info?.android_client_info?.package_name === "app.kurastream.mobile"
+              );
+              const oauth = Array.isArray(appClient?.oauth_client) ? appClient.oauth_client : [];
+              const otherOauth = Array.isArray(appClient?.services?.appinvite_service?.other_platform_oauth_client)
+                ? appClient.services.appinvite_service.other_platform_oauth_client
+                : [];
+              const hasAndroidOAuth = oauth.some((o) => o.client_type === 1);
+              const hasWebOAuth =
+                oauth.some((o) => o.client_type === 3) ||
+                otherOauth.some((o) => o.client_type === 3);
+              if (projectId !== "gen-lang-client-0097380522") {
+                console.log(`::warning::project_id di google-services.json adalah "${projectId}", seharusnya "gen-lang-client-0097380522".`);
+                notes.push(`- **Warning project_id:** \`${projectId}\` (seharusnya \`gen-lang-client-0097380522\`)`);
+              }
+              if (!appClient) {
+                console.log(`::warning::Package app.kurastream.mobile tidak ditemukan di google-services.json (ditemukan: ${allPackages.join(", ") || "kosong"}).`);
+                notes.push(`- **Warning package:** \`app.kurastream.mobile\` belum ada di \`google-services.json\` (ditemukan: \`${allPackages.join(", ") || "kosong"}\`)`);
+              }
+              if (!hasAndroidOAuth) {
+                console.log("::warning::SHA-1 Android (oauth_client client_type 1) belum ada di google-services.json. Tambahkan SHA-1 di Firebase Console lalu unduh ulang google-services.json.");
+                notes.push("- **Warning SHA-1:** `oauth_client` Android (`client_type: 1`) kosong — tambahkan SHA-1 di Firebase Console lalu unduh ulang `google-services.json`.");
+              }
+              if (!hasWebOAuth) {
+                console.log("::warning::Web OAuth client (oauth_client client_type 3) belum ada. Menambahkan fallback default_web_client_id dari firebase-applet-config.json.");
+                notes.push("- **Warning Web Client ID:** `oauth_client` Web (`client_type: 3`) kosong — aktifkan provider Google di Firebase Auth lalu unduh ulang `google-services.json`.");
+                if (fs.existsSync(cfgPath) && fs.existsSync(stringsPath)) {
+                  const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+                  const clientId = (cfg.oAuthClientId || "").trim();
+                  let xml = fs.readFileSync(stringsPath, "utf8");
+                  if (clientId && !xml.includes("default_web_client_id")) {
+                    xml = xml.replace("</resources>", `    <string name="default_web_client_id" translatable="false">${clientId}</string>\n</resources>`);
+                    fs.writeFileSync(stringsPath, xml);
+                  }
+                }
+              }
+              if (appClient && hasAndroidOAuth && hasWebOAuth && projectId === "gen-lang-client-0097380522") {
+                console.log("google-services.json lengkap dan valid untuk Login Google native!");
+                notes.push("- **Status google-services.json:** Lengkap & siap untuk Login Google native!");
+              }
+              if (summary && notes.length) {
+                fs.appendFileSync(summary, "\n" + notes.join("\n") + "\n");
+              }
+            '
+          else
+            echo "::warning::Secret GOOGLE_SERVICES_JSON belum diset. Tambahkan dari Firebase Console (package: app.kurastream.mobile) agar dialog Pilih akun Google native aktif."
+            node -e '
+              const fs = require("fs");
+              const cfgPath = "firebase-applet-config.json";
+              const stringsPath = "android-shell/android/app/src/main/res/values/strings.xml";
+              if (fs.existsSync(cfgPath) && fs.existsSync(stringsPath)) {
+                const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+                const clientId = (cfg.oAuthClientId || "").trim();
+                let xml = fs.readFileSync(stringsPath, "utf8");
+                if (clientId && !xml.includes("default_web_client_id")) {
+                  xml = xml.replace("</resources>", `    <string name="default_web_client_id" translatable="false">${clientId}</string>\n</resources>`);
+                  fs.writeFileSync(stringsPath, xml);
+                  console.log("Fallback default_web_client_id ditambahkan dari firebase-applet-config.json.");
+                }
+              }
+              if (process.env.GITHUB_STEP_SUMMARY) {
+                fs.appendFileSync(
+                  process.env.GITHUB_STEP_SUMMARY,
+                  "\n- **Status google-services.json:** Belum dipasang (`GOOGLE_SERVICES_JSON` kosong). Login Google native APK butuh secret ini.\n"
+                );
+              }
+            '
+          fi
+
+      - name: Cache Android debug keystore (keep SHA-1 identical across builds)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kurastream-android-debug-keystore-v1
+
+      - name: Ensure persistent debug keystore exists
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Cache Gradle dependencies (faster builds)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: kurastream-gradle-${{ runner.os }}-${{ hashFiles('android-shell/android/**/*.gradle*', 'android-shell/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            kurastream-gradle-${{ runner.os }}-
+
+      - name: Build Debug APK & verify SHA-1 / Web Client ID match google-services.json
+        working-directory: android-shell/android
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          chmod +x gradlew
+          KEY_SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | awk -F'SHA1: ' '/SHA1:/{print $2}' | xargs)
+          KEY_SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | awk -F'SHA256: ' '/SHA256:/{print $2}' | xargs)
+          echo "DEBUG KEYSTORE SHA-1: $KEY_SHA1"
+          ./gradlew assembleDebug --no-daemon
+
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          CERT_OUT=$(keytool -printcert -jarfile "$APK_PATH" || true)
+          APK_SHA1=$(printf '%s\n' "$CERT_OUT" | awk -F'SHA1: ' '/SHA1:/{print $2}' | head -n1 | xargs)
+          APK_SHA256=$(printf '%s\n' "$CERT_OUT" | awk -F'SHA256: ' '/SHA256:/{print $2}' | head -n1 | xargs)
+          if [ -z "$APK_SHA1" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1)
+            if [ -n "$APKSIGNER" ]; then
+              SIGN_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH" || true)
+              APK_SHA1=$(printf '%s\n' "$SIGN_OUT" | awk -F'SHA-1 digest: ' '/SHA-1 digest:/{print $2}' | head -n1 | xargs | tr 'a-f' 'A-F' | sed 's/../&:/g;s/:$//')
+              APK_SHA256=$(printf '%s\n' "$SIGN_OUT" | awk -F'SHA-256 digest: ' '/SHA-256 digest:/{print $2}' | head -n1 | xargs | tr 'a-f' 'A-F' | sed 's/../&:/g;s/:$//')
+            fi
+          fi
+          FINAL_SHA1="${APK_SHA1:-$KEY_SHA1}"
+          FINAL_SHA256="${APK_SHA256:-$KEY_SHA256}"
+          echo "APK FINAL SHA-1 (TEMPEL INI DI FIREBASE): $FINAL_SHA1"
+          echo "APK FINAL SHA-256 (OPSIONAL/CREDENTIAL MANAGER): $FINAL_SHA256"
+
+          {
+            echo "### KuraStream Android APK — Info Google Sign-In"
+            echo ""
+            echo "- **Package Name:** \`app.kurastream.mobile\`"
+            echo "- **SHA-1 Asli dari APK (tetap di semua build):** \`$FINAL_SHA1\`"
+            echo "- **SHA-256 Asli dari APK:** \`$FINAL_SHA256\`"
+            echo "- **Firebase Project:** \`gen-lang-client-0097380522\`"
+            echo "- **GitHub Secret:** \`GOOGLE_SERVICES_JSON\` (isi file \`google-services.json\` dari Firebase Console)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          FINAL_SHA1="$FINAL_SHA1" node -e '
+            const fs = require("fs");
+            const gsPath = "app/google-services.json";
+            const cfgPath = "../../firebase-applet-config.json";
+            const summary = process.env.GITHUB_STEP_SUMMARY;
+            const apkShaRaw = (process.env.FINAL_SHA1 || "").trim();
+            const apkShaHex = apkShaRaw.replace(/:/g, "").toLowerCase();
+            if (!fs.existsSync(gsPath)) {
+              const msg = "- **Hasil cek SHA-1:** `google-services.json` belum terpasang di APK.";
+              if (summary) fs.appendFileSync(summary, msg + "\n");
+              process.exit(0);
+            }
+            const gs = JSON.parse(fs.readFileSync(gsPath, "utf8"));
+            const cfg = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, "utf8")) : {};
+            const expectedWebId = (cfg.oAuthClientId || "").trim();
+            const clients = Array.isArray(gs?.client) ? gs.client : [];
+            const appClient = clients.find(
+              (c) => c?.client_info?.android_client_info?.package_name === "app.kurastream.mobile"
+            );
+            const oauth = Array.isArray(appClient?.oauth_client) ? appClient.oauth_client : [];
+            const otherOauth = Array.isArray(appClient?.services?.appinvite_service?.other_platform_oauth_client)
+              ? appClient.services.appinvite_service.other_platform_oauth_client
+              : [];
+            const androidHashes = oauth
+              .filter((o) => o.client_type === 1 && o.android_info?.certificate_hash)
+              .map((o) => String(o.android_info.certificate_hash).replace(/:/g, "").toLowerCase());
+            const formatted = androidHashes.map((h) => h.toUpperCase().match(/.{1,2}/g)?.join(":") || h);
+            const webClient =
+              oauth.find((o) => o.client_type === 3) ||
+              otherOauth.find((o) => o.client_type === 3) ||
+              gs?.client?.[0]?.oauth_client?.find((o) => o.client_type === 3);
+            const webClientId = (webClient?.client_id || "").trim();
+
+            const genResPath = "app/build/generated/res/processDebugGoogleServices/values/values.xml";
+            const stringsPath = "app/src/main/res/values/strings.xml";
+            let compiledWebId = "";
+            for (const p of [genResPath, stringsPath]) {
+              if (fs.existsSync(p)) {
+                const xml = fs.readFileSync(p, "utf8");
+                const m = xml.match(/name="default_web_client_id"[^>]*>([^<]+)<\/string>/);
+                if (m?.[1]) {
+                  compiledWebId = m[1].trim();
+                  break;
+                }
+              }
+            }
+            const hasGoogleServicesRes = fs.existsSync(genResPath);
+            const matched = apkShaHex && androidHashes.includes(apkShaHex);
+            const hasWeb = Boolean(webClientId || compiledWebId);
+            const webMatches = !expectedWebId || !webClientId || webClientId === expectedWebId;
+            const lines = [];
+            lines.push(`- **processDebugGoogleServices aktif:** ${hasGoogleServicesRes ? "✅ Ya" : "❌ Tidak"}`);
+            lines.push(`- **default_web_client_id di APK:** ${compiledWebId ? "\`" + compiledWebId + "\`" : "(kosong!)"}`);
+            lines.push(`- **SHA-1 terdaftar di google-services.json:** ${formatted.length ? formatted.map((x) => "\`" + x + "\`").join(", ") : "(kosong!)"}`);
+            lines.push(`- **Web Client ID di google-services.json:** ${webClientId ? "\`" + webClientId + "\`" : "(kosong!)"}`);
+            if (matched && hasWeb && webMatches && hasGoogleServicesRes) {
+              lines.push("- **Status Kecocokan:** ✅ **COCOK!** SHA-1 APK, Google Services plugin, dan Web Client ID sudah sesuai.");
+              console.log("COCOK! SHA-1 APK dan Web Client ID sesuai.");
+            } else {
+              if (!matched) {
+                lines.push(`- **Status Kecocokan:** ❌ **TIDAK COCOK!** Tambahkan SHA-1 \`${apkShaRaw}\` ke Firebase Console (app.kurastream.mobile), unduh ulang \`google-services.json\`, perbarui GitHub Secret \`GOOGLE_SERVICES_JSON\`, lalu build ulang.`);
+                console.log(`::warning::SHA-1 APK (${apkShaRaw}) TIDAK ditemukan di google-services.json (${formatted.join(", ") || "kosong"}).`);
+              }
+              if (!hasWeb) {
+                lines.push("- **Web Client ID:** ❌ Belum ada (`client_type: 3`). Pastikan provider Google sudah di-Enable & Save di Firebase Authentication.");
+              } else if (!webMatches) {
+                lines.push(`- **Web Client ID:** ⚠️ Berbeda dengan \`firebase-applet-config.json\` (\`${expectedWebId}\`). Pastikan \`google-services.json\` berasal dari project \`gen-lang-client-0097380522\`.`);
+              }
+            }
+            if (summary) fs.appendFileSync(summary, lines.join("\n") + "\n");
+          '
+
+      - name: Upload KuraStream APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KuraStream-APK
+          path: android-shell/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
