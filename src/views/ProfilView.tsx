@@ -3,7 +3,6 @@ import {
   Bookmark,
   Camera,
   Check,
-  Coins,
   Crown,
   Edit3,
   LogIn,
@@ -14,7 +13,6 @@ import {
 } from 'lucide-react';
 import {AnimePoster} from '../components/AnimePoster';
 import {FriendsSection} from '../components/FriendsSection';
-import {GachaPanel} from '../components/GachaPanel';
 import {
   LegendRevealOverlay,
   type LegendRevealPayload,
@@ -32,19 +30,13 @@ import {useAppSettings} from '../hooks/useAppSettings';
 import {resolveAvatarFilterClass, resolveAvatarSrc} from '../lib/avatars';
 import {
   GACHA_AVATARS,
-  POINTS_PER_WATCH_BLOCK,
   RARITY_META,
-  SPIN_COST,
   STARTER_AVATAR_ID,
   STARTER_BANNER_ID,
-  WATCH_SECONDS_PER_POINT_BLOCK,
-  formatPointTimer,
   getAvatarItemById,
   getBannerItemById,
   isValidRarity,
   type GachaAvatarItem,
-  type GachaBannerItem,
-  type GachaRollResult,
 } from '../lib/gacha';
 import type {
   ActiveRoute,
@@ -76,9 +68,7 @@ interface ProfilViewProps {
     avatarRarity?: RarityTier;
     localAvatarDataUrl?: string;
   }) => void;
-  onSpinGacha: () => GachaRollResult | null;
   onOpenPremiumModal: () => void;
-  onOpenPointStore: () => void;
   onOpenAuth: () => void;
   onSignOut: () => void;
   onNavigate: (route: ActiveRoute) => void;
@@ -100,9 +90,7 @@ export function ProfilView({
   onUpdateName,
   onUpdateBanner,
   onUpdateAvatar,
-  onSpinGacha,
   onOpenPremiumModal,
-  onOpenPointStore,
   onOpenAuth,
   onSignOut,
   onNavigate,
@@ -111,7 +99,7 @@ export function ProfilView({
   onViewMember,
 }: ProfilViewProps) {
   const {settings, updateSetting, toggleSetting} = useAppSettings();
-  const [activeSubTab, setActiveSubTab] = useState<'gacha' | 'teman' | 'koleksi'>('gacha');
+  const [activeSubTab, setActiveSubTab] = useState<'teman' | 'koleksi'>('teman');
   const [koleksiFilter, setKoleksiFilter] = useState<'favorit' | 'riwayat'>('favorit');
   const [editing, setEditing] = useState(false);
   const [nameInput, setNameInput] = useState(profile.name);
@@ -128,12 +116,6 @@ export function ProfilView({
 
   const ownedAvatars = new Set([STARTER_AVATAR_ID, ...(profile.unlockedAvatars || [])]);
   const ownedBanners = profile.unlockedBanners || [STARTER_BANNER_ID];
-  const points = Math.max(0, Math.floor(profile.points || 0));
-  const pointWatchSeconds = Math.max(0, Math.floor(profile.pointWatchSeconds || 0));
-  const pointPct = Math.min(
-    100,
-    Math.round((pointWatchSeconds / WATCH_SECONDS_PER_POINT_BLOCK) * 100),
-  );
   const totalMinutes = Math.floor(profile.watchSeconds / 60);
 
   const activeAvatarItem = getAvatarItemById(profile.avatarId);
@@ -178,7 +160,13 @@ export function ProfilView({
     });
   };
 
-  const triggerLegendBannerReveal = (item: GachaBannerItem) => {
+  const triggerLegendBannerReveal = (item: {
+    id: string;
+    name: string;
+    subtitle: string;
+    imageSrc: string;
+    filterClass?: string;
+  }) => {
     setRevealPayload({
       kind: 'banner',
       id: item.id,
@@ -199,20 +187,6 @@ export function ProfilView({
     });
     if (item.rarity === 'Legend') {
       triggerLegendAvatarReveal(item);
-    }
-  };
-
-  const handleEquipGachaBanner = (item: GachaBannerItem) => {
-    onUpdateBanner({
-      bannerId: item.id,
-      bannerRarity: item.rarity,
-      customBannerUrl: undefined,
-      bannerEpisodeSlug: undefined,
-      bannerEpisodeTitle: undefined,
-      bannerPoster: undefined,
-    });
-    if (item.rarity === 'Legend') {
-      triggerLegendBannerReveal(item);
     }
   };
 
@@ -472,15 +446,6 @@ export function ProfilView({
 
           <button
             type="button"
-            onClick={onOpenPointStore}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/20 px-3.5 text-xs font-extrabold text-amber-100 transition-colors hover:bg-amber-500/30 active:scale-95"
-          >
-            <Coins className="h-3.5 w-3.5 text-amber-300" />
-            {points.toLocaleString('id-ID')} Poin +
-          </button>
-
-          <button
-            type="button"
             onClick={onOpenPremiumModal}
             className={
               profile.isPremium
@@ -536,40 +501,9 @@ export function ProfilView({
         </div>
       </div>
 
-      {/* Poin & Quick Spin CTA Strip */}
-      <div className="liquid-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5">
-        <div className="min-w-[190px] flex-1">
-          <div className="flex items-center justify-between text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-amber-200">
-              <Coins className="h-4 w-4" />
-              {points} Poin Gacha
-            </span>
-            <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
-              {formatPointTimer(pointWatchSeconds)} / 5:00 (+{POINTS_PER_WATCH_BLOCK})
-            </span>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.1]">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 transition-all duration-500"
-              style={{width: `${Math.max(2, pointPct)}%`}}
-            />
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setActiveSubTab('gacha')}
-          className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 px-4 text-xs font-extrabold text-white shadow-[0_6px_20px_rgba(249,115,22,0.45)] transition-transform active:scale-95"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Spin ({SPIN_COST})
-        </button>
-      </div>
-
-      {/* Clean 3-Tab Underlined Sub-Tabs: Gacha, Teman & Favorit */}
+      {/* Clean 2-Tab Underlined Sub-Tabs: Teman & Favorit */}
       <div className="flex items-center border-b border-white/[0.1]">
         {[
-          {id: 'gacha' as const, label: 'Gacha', Icon: Sparkles, badge: 0},
           {
             id: 'teman' as const,
             label: 'Teman',
@@ -605,24 +539,6 @@ export function ProfilView({
           );
         })}
       </div>
-
-      {/* Tab 1: Gacha & Inventory */}
-      {activeSubTab === 'gacha' && (
-        <GachaPanel
-          points={points}
-          pointWatchSeconds={pointWatchSeconds}
-          unlockedAvatars={profile.unlockedAvatars || [STARTER_AVATAR_ID]}
-          unlockedBanners={ownedBanners}
-          activeAvatarId={profile.avatarId}
-          activeBannerId={profile.bannerId}
-          isEpisodeBannerActive={isEpisodeBannerActive}
-          onSpin={onSpinGacha}
-          onEquipAvatar={handleEquipGachaAvatar}
-          onEquipBanner={handleEquipGachaBanner}
-          onOpenPointStore={onOpenPointStore}
-          onTriggerReveal={setRevealPayload}
-        />
-      )}
 
       {/* Tab 2: Teman & Cari Member */}
       {activeSubTab === 'teman' && (
@@ -760,7 +676,10 @@ export function ProfilView({
         onOpenPremiumModal={onOpenPremiumModal}
         onOpenAuth={onOpenAuth}
         onSignOut={onSignOut}
-        onOpenGachaTab={() => setActiveSubTab('gacha')}
+        onOpenGachaTab={() => {
+          setSettingsOpen(false);
+          onNavigate({name: 'gacha'});
+        }}
         onNavigate={onNavigate}
         onOpenMinigame={onOpenMinigame}
         onEquipPresetAvatar={handleEquipPresetAvatarById}

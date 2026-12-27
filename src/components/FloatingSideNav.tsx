@@ -25,8 +25,7 @@ const NAV_ITEMS: Array<{id: PrimaryTab; label: string; Icon: typeof Home}> = [
   {id: 'profil', label: 'Profil', Icon: User},
 ];
 
-// Fixed geometry for zero-reflow GPU clip-path transitions
-const EXPANDED_W = 168;
+const EXPANDED_W = 164;
 const SLOT_H = 44;
 const TRACK_PAD = 4;
 
@@ -38,372 +37,509 @@ export function FloatingSideNav({
   onNavigate,
 }: FloatingSideNavProps) {
   const isManga = contentMode === 'manga';
-  const navTrackRef = useRef<HTMLDivElement | null>(null);
 
   const activeIdx = Math.max(
     0,
     NAV_ITEMS.findIndex((item) => item.id === activeTab),
   );
 
-  // Use a responsive collapsed width matching CSS breakpoints (48px mobile, 52px sm+)
   const [collapsedW, setCollapsedW] = useState(() =>
     typeof window !== 'undefined' && window.innerWidth >= 640 ? 52 : 48,
   );
   const [expanded, setExpanded] = useState(false);
-  const [expandProgress, setExpandProgress] = useState(0); // 0 = icon only, 1 = icon + label
-  const [dragAxis, setDragAxis] = useState<DragAxis>('none');
-  const [dragIndexFloat, setDragIndexFloat] = useState<number>(activeIdx);
-  const [velocity, setVelocity] = useState(0);
-  const [bubblePulse, setBubblePulse] = useState(false);
 
-  const pointerStartX = useRef(0);
-  const pointerStartY = useRef(0);
+  // Direct DOM refs for zero-React-rerender 60/120fps dragging on mobile WebView
+  const asideRef = useRef<HTMLElement | null>(null);
+  const railRef = useRef<HTMLDivElement | null>(null);
+  const navTrackRef = useRef<HTMLElement | null>(null);
+  const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const trail1Ref = useRef<HTMLSpanElement | null>(null);
+  const trail2Ref = useRef<HTMLSpanElement | null>(null);
+  const labelRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const iconBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  // Mutable gesture refs (no React state churn per move frame)
+  const pointerDownRef = useRef(false);
+  const pointerIdRef = useRef<number | null>(null);
+  const axisRef = useRef<DragAxis>('none');
+  const didDragRef = useRef(false);
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
   const lastYRef = useRef(0);
   const lastTimeRef = useRef(0);
-  const startExpandProgress = useRef(0);
-  const currentExpandProgress = useRef(0);
-  const activeAxisRef = useRef<DragAxis>('none');
-  const didDragRef = useRef(false);
-  const velocityResetTimerRef = useRef<number | null>(null);
-  const pulseTimerRef = useRef<number | null>(null);
+  const startProgressRef = useRef(0);
+  const progressRef = useRef(0);
+  const floatIdxRef = useRef(activeIdx);
+  const lastPreviewIdxRef = useRef(activeIdx);
+  const velocityRef = useRef(0);
   const rafRef = useRef<number | null>(null);
-  const pointerDownRef = useRef(false);
+  const velTimerRef = useRef<number | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
+  const clickGuardTimerRef = useRef<number | null>(null);
+  const collapsedWRef = useRef(collapsedW);
+  const expandedRef = useRef(expanded);
+
+  collapsedWRef.current = collapsedW;
+  expandedRef.current = expanded;
+
+  const cancelTimers = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (velTimerRef.current !== null) {
+      window.clearTimeout(velTimerRef.current);
+      velTimerRef.current = null;
+    }
+  }, []);
+
+  const applyRailProgress = useCallback((p: number, immediate: boolean) => {
+    const clamped = Math.max(0, Math.min(1, p));
+    progressRef.current = clamped;
+    const cW = collapsedWRef.current;
+    const rail = railRef.current;
+    if (rail) {
+      rail.style.transition = immediate ? 'none' : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+      rail.style.width = `${Math.round(cW + clamped * (EXPANDED_W - cW))}px`;
+    }
+    const labelOpacity = Math.max(0, Math.min(1, (clamped - 0.18) / 0.65));
+    const shiftX = (1 - labelOpacity) * -6;
+    for (const el of labelRefs.current) {
+      if (!el) continue;
+      el.style.transition = immediate
+        ? 'none'
+        : 'opacity 160ms ease-out, transform 200ms cubic-bezier(0.22, 1, 0.36, 1)';
+      el.style.opacity = String(labelOpacity);
+      el.style.transform = `translate3d(${shiftX}px, 0, 0)`;
+    }
+  }, []);
+
+  const applyBubbleVisual = useCallback(
+    (floatIdx: number, vel: number, dragging: boolean, pulse = false) => {
+      const clamped = Math.max(0, Math.min(NAV_ITEMS.length - 1, floatIdx));
+      floatIdxRef.current = clamped;
+      const speed = Math.min(1, Math.abs(vel));
+      const dir = vel >= 0 ? 1 : -1;
+      const scaleX = dragging ? 1.1 - speed * 0.08 : pulse ? 1.06 : 1;
+      const scaleY = dragging ? 1.08 + speed * 0.16 : pulse ? 0.93 : 1;
+      const skewY = dragging ? -vel * 3.5 : 0;
+
+      const bubble = bubbleRef.current;
+      if (bubble) {
+        bubble.style.transition = dragging
+          ? 'none'
+          : 'transform 260ms cubic-bezier(0.34, 1.4, 0.64, 1)';
+        bubble.style.transform = `translate3d(0, ${(clamped * SLOT_H).toFixed(2)}px, 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)}) skewY(${skewY.toFixed(2)}deg)`;
+        bubble.style.borderColor = dragging ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.52)';
+      }
+
+      const iconColCenter = (collapsedWRef.current - TRACK_PAD * 2) / 2 + TRACK_PAD;
+      const trail1 = trail1Ref.current;
+      const trail2 = trail2Ref.current;
+      if (trail1) {
+        if (dragging && speed > 0.06) {
+          trail1.style.opacity = String(Math.max(0.28, speed * 0.85));
+          trail1.style.transform = `translate3d(${iconColCenter}px, ${(TRACK_PAD + (clamped + 0.5) * SLOT_H - dir * (22 + speed * 10)).toFixed(1)}px, 0) translate(-50%, -50%) scale(${(0.7 + speed * 0.35).toFixed(2)})`;
+        } else {
+          trail1.style.opacity = '0';
+        }
+      }
+      if (trail2) {
+        if (dragging && speed > 0.12) {
+          trail2.style.opacity = String(Math.max(0.18, speed * 0.68));
+          trail2.style.transform = `translate3d(${iconColCenter + 6}px, ${(TRACK_PAD + (clamped + 0.5) * SLOT_H - dir * (34 + speed * 13)).toFixed(1)}px, 0) translate(-50%, -50%) scale(${(0.55 + speed * 0.35).toFixed(2)})`;
+        } else {
+          trail2.style.opacity = '0';
+        }
+      }
+
+      const previewIdx = Math.round(clamped);
+      if (previewIdx !== lastPreviewIdxRef.current) {
+        lastPreviewIdxRef.current = previewIdx;
+        const activeColor = isManga ? '#38bdf8' : '#fb923c';
+        iconBtnRefs.current.forEach((btn, idx) => {
+          if (!btn) return;
+          btn.style.color = idx === previewIdx ? activeColor : '';
+        });
+      }
+    },
+    [isManga],
+  );
+
+  const clearInlineIconColors = useCallback(() => {
+    for (const btn of iconBtnRefs.current) {
+      if (btn) btn.style.color = '';
+    }
+  }, []);
+
+  const triggerPop = useCallback(() => {
+    applyBubbleVisual(floatIdxRef.current, 0, false, true);
+    if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = window.setTimeout(() => {
+      pulseTimerRef.current = null;
+      if (axisRef.current !== 'y') {
+        applyBubbleVisual(floatIdxRef.current, 0, false, false);
+      }
+    }, 150);
+  }, [applyBubbleVisual]);
+
+  const computeFloatIndex = useCallback((clientY: number): number => {
+    const el = navTrackRef.current;
+    if (!el) return floatIdxRef.current;
+    const rect = el.getBoundingClientRect();
+    const innerH = Math.max(1, rect.height - TRACK_PAD * 2);
+    const relY = Math.max(0, Math.min(innerH, clientY - rect.top - TRACK_PAD));
+    const slotH = innerH / NAV_ITEMS.length;
+    const raw = relY / slotH - 0.5;
+    return Math.max(0, Math.min(NAV_ITEMS.length - 1, raw));
+  }, []);
 
   useEffect(() => {
     const onResize = () => {
-      setCollapsedW(window.innerWidth >= 640 ? 52 : 48);
+      const nextW = window.innerWidth >= 640 ? 52 : 48;
+      setCollapsedW(nextW);
+      collapsedWRef.current = nextW;
+      applyRailProgress(expandedRef.current ? 1 : 0, true);
     };
     window.addEventListener('resize', onResize, {passive: true});
     return () => window.removeEventListener('resize', onResize);
-  }, []);
+  }, [applyRailProgress]);
 
   useEffect(() => {
-    if (dragAxis !== 'y') {
-      setDragIndexFloat(activeIdx);
-    }
-  }, [activeIdx, dragAxis]);
+    setExpanded(false);
+    expandedRef.current = false;
+    applyRailProgress(0, false);
+    lastPreviewIdxRef.current = activeIdx;
+    clearInlineIconColors();
+    applyBubbleVisual(activeIdx, 0, false, false);
+  }, [activeTab, activeIdx, applyRailProgress, applyBubbleVisual, clearInlineIconColors]);
 
   useEffect(() => {
-    if (dragAxis !== 'x') {
-      const target = expanded ? 1 : 0;
-      currentExpandProgress.current = target;
-      setExpandProgress(target);
-    }
-  }, [expanded, dragAxis]);
+    applyRailProgress(expanded ? 1 : 0, false);
+  }, [expanded, applyRailProgress]);
 
   useEffect(() => {
     return () => {
-      if (velocityResetTimerRef.current) window.clearTimeout(velocityResetTimerRef.current);
-      if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
-      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+      cancelTimers();
+      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+      if (clickGuardTimerRef.current !== null) window.clearTimeout(clickGuardTimerRef.current);
     };
+  }, [cancelTimers]);
+
+  const armClickGuard = useCallback(() => {
+    didDragRef.current = true;
+    if (clickGuardTimerRef.current !== null) window.clearTimeout(clickGuardTimerRef.current);
+    clickGuardTimerRef.current = window.setTimeout(() => {
+      didDragRef.current = false;
+      clickGuardTimerRef.current = null;
+    }, 120);
   }, []);
 
-  const triggerBubblePop = useCallback(() => {
-    setBubblePulse(true);
-    if (pulseTimerRef.current) window.clearTimeout(pulseTimerRef.current);
-    pulseTimerRef.current = window.setTimeout(() => setBubblePulse(false), 260);
-  }, []);
+  const finishGesture = useCallback(
+    (clientX: number, clientY: number, canceled: boolean) => {
+      if (!pointerDownRef.current) return;
+      const axis = axisRef.current;
+      const pid = pointerIdRef.current;
 
-  const computeFloatIndex = useCallback(
-    (clientY: number): number => {
-      const el = navTrackRef.current;
-      if (!el) return activeIdx;
-      const rect = el.getBoundingClientRect();
-      const innerH = Math.max(1, rect.height - TRACK_PAD * 2);
-      const relY = Math.max(0, Math.min(innerH, clientY - rect.top - TRACK_PAD));
-      const slotH = innerH / NAV_ITEMS.length;
-      const raw = relY / slotH - 0.5;
-      return Math.max(0, Math.min(NAV_ITEMS.length - 1, raw));
+      cancelTimers();
+      pointerDownRef.current = false;
+      pointerIdRef.current = null;
+      axisRef.current = 'none';
+      velocityRef.current = 0;
+
+      if (pid !== null && asideRef.current) {
+        try {
+          asideRef.current.releasePointerCapture(pid);
+        } catch {
+          // Ignore if already released
+        }
+      }
+
+      if (canceled || axis === 'none') {
+        clearInlineIconColors();
+        if (canceled) {
+          applyRailProgress(expandedRef.current ? 1 : 0, false);
+          applyBubbleVisual(activeIdx, 0, false, false);
+        }
+        return;
+      }
+
+      armClickGuard();
+
+      if (axis === 'x') {
+        const dx = clientX - startXRef.current;
+        const p = progressRef.current;
+        let nextExpanded = expandedRef.current;
+        if (dx > 20) nextExpanded = true;
+        else if (dx < -20) nextExpanded = false;
+        else nextExpanded = p >= 0.42;
+        expandedRef.current = nextExpanded;
+        setExpanded(nextExpanded);
+        applyRailProgress(nextExpanded ? 1 : 0, false);
+      } else if (axis === 'y') {
+        const targetIdx = Math.max(
+          0,
+          Math.min(NAV_ITEMS.length - 1, Math.round(computeFloatIndex(clientY))),
+        );
+        clearInlineIconColors();
+        applyBubbleVisual(targetIdx, 0, false, true);
+        const targetTab = NAV_ITEMS[targetIdx];
+        if (targetTab && targetTab.id !== activeTab) {
+          onNavigate({name: 'tabs', tab: targetTab.id});
+        }
+      }
     },
-    [activeIdx],
+    [
+      activeIdx,
+      activeTab,
+      applyBubbleVisual,
+      applyRailProgress,
+      armClickGuard,
+      cancelTimers,
+      clearInlineIconColors,
+      computeFloatIndex,
+      onNavigate,
+    ],
   );
 
-  const scheduleFrame = (fn: () => void) => {
-    if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
-    rafRef.current = window.requestAnimationFrame(() => {
-      rafRef.current = null;
-      fn();
-    });
-  };
+  // Use native touch-friendly pointer listeners on window while dragging for zero lost moves
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!pointerDownRef.current || pointerIdRef.current !== e.pointerId) return;
+      const dx = e.clientX - startXRef.current;
+      const dy = e.clientY - startYRef.current;
+
+      if (axisRef.current === 'none') {
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        const nextAxis: DragAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        axisRef.current = nextAxis;
+        if (asideRef.current) {
+          try {
+            asideRef.current.setPointerCapture(e.pointerId);
+          } catch {
+            // Window listener still tracks all moves even without capture
+          }
+        }
+      }
+
+      if (axisRef.current === 'x') {
+        const span = Math.max(1, EXPANDED_W - collapsedWRef.current);
+        const nextP = startProgressRef.current + dx / span;
+        if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = window.requestAnimationFrame(() => {
+          rafRef.current = null;
+          if (axisRef.current === 'x') applyRailProgress(nextP, true);
+        });
+      } else if (axisRef.current === 'y') {
+        const now = performance.now();
+        const dt = Math.max(8, now - lastTimeRef.current);
+        const step = e.clientY - lastYRef.current;
+        velocityRef.current = Math.max(-1.4, Math.min(1.4, (step / dt) * 1.25));
+        lastYRef.current = e.clientY;
+        lastTimeRef.current = now;
+        const clientY = e.clientY;
+        if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = window.requestAnimationFrame(() => {
+          rafRef.current = null;
+          if (axisRef.current === 'y') {
+            applyBubbleVisual(computeFloatIndex(clientY), velocityRef.current, true, false);
+          }
+        });
+        if (velTimerRef.current !== null) window.clearTimeout(velTimerRef.current);
+        velTimerRef.current = window.setTimeout(() => {
+          velTimerRef.current = null;
+          velocityRef.current = 0;
+          if (axisRef.current === 'y') {
+            applyBubbleVisual(floatIdxRef.current, 0, true, false);
+          }
+        }, 90);
+      }
+    };
+
+    const onUp = (e: PointerEvent) => {
+      if (!pointerDownRef.current || pointerIdRef.current !== e.pointerId) return;
+      finishGesture(e.clientX, e.clientY, false);
+    };
+
+    const onCancel = (e: PointerEvent) => {
+      if (!pointerDownRef.current || pointerIdRef.current !== e.pointerId) return;
+      finishGesture(e.clientX, e.clientY, true);
+    };
+
+    window.addEventListener('pointermove', onMove, {passive: true});
+    window.addEventListener('pointerup', onUp, {passive: true});
+    window.addEventListener('pointercancel', onCancel, {passive: true});
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+  }, [applyBubbleVisual, applyRailProgress, computeFloatIndex, finishGesture]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (clickGuardTimerRef.current !== null) {
+      window.clearTimeout(clickGuardTimerRef.current);
+      clickGuardTimerRef.current = null;
+    }
     pointerDownRef.current = true;
+    pointerIdRef.current = e.pointerId;
+    axisRef.current = 'none';
     didDragRef.current = false;
-    activeAxisRef.current = 'none';
-    pointerStartX.current = e.clientX;
-    pointerStartY.current = e.clientY;
+    startXRef.current = e.clientX;
+    startYRef.current = e.clientY;
     lastYRef.current = e.clientY;
     lastTimeRef.current = performance.now();
-    setVelocity(0);
-    startExpandProgress.current = expanded ? 1 : 0;
-    currentExpandProgress.current = startExpandProgress.current;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic pointer events
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
-    if (!pointerDownRef.current) return;
-    const dx = e.clientX - pointerStartX.current;
-    const dy = e.clientY - pointerStartY.current;
-
-    if (activeAxisRef.current === 'none') {
-      if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return;
-      // Lock gesture axis: horizontal expands/collapses labels, vertical slides the liquid glass droplet
-      const nextAxis: DragAxis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-      activeAxisRef.current = nextAxis;
-      didDragRef.current = true;
-      setDragAxis(nextAxis);
-      if (nextAxis === 'y') {
-        const floatIdx = computeFloatIndex(e.clientY);
-        setDragIndexFloat(floatIdx);
-      }
-      return;
-    }
-
-    if (activeAxisRef.current === 'x') {
-      const span = Math.max(1, EXPANDED_W - collapsedW);
-      const next = Math.max(0, Math.min(1, startExpandProgress.current + dx / span));
-      currentExpandProgress.current = next;
-      scheduleFrame(() => setExpandProgress(next));
-      return;
-    }
-
-    if (activeAxisRef.current === 'y') {
-      const now = performance.now();
-      const dt = Math.max(8, now - lastTimeRef.current);
-      const dyStep = e.clientY - lastYRef.current;
-      const instantVel = Math.max(-1.6, Math.min(1.6, (dyStep / dt) * 1.4));
-      lastYRef.current = e.clientY;
-      lastTimeRef.current = now;
-      const clientY = e.clientY;
-      scheduleFrame(() => {
-        setVelocity(instantVel);
-        setDragIndexFloat(computeFloatIndex(clientY));
-      });
-      if (velocityResetTimerRef.current) window.clearTimeout(velocityResetTimerRef.current);
-      velocityResetTimerRef.current = window.setTimeout(() => setVelocity(0), 90);
-    }
-  };
-
-  const finishPointer = (e: React.PointerEvent<HTMLElement>) => {
-    if (!pointerDownRef.current) return;
-    pointerDownRef.current = false;
-    const axis = activeAxisRef.current;
-    activeAxisRef.current = 'none';
-
-    if (axis === 'x') {
-      const dx = e.clientX - pointerStartX.current;
-      const p = currentExpandProgress.current;
-      let nextExpanded = expanded;
-      if (dx > 22) nextExpanded = true;
-      else if (dx < -22) nextExpanded = false;
-      else nextExpanded = p >= 0.45;
-      setDragAxis('none');
-      setExpanded(nextExpanded);
-      setExpandProgress(nextExpanded ? 1 : 0);
-      currentExpandProgress.current = nextExpanded ? 1 : 0;
-      return;
-    }
-
-    if (axis === 'y') {
-      const finalFloat = computeFloatIndex(e.clientY);
-      const targetIdx = Math.max(0, Math.min(NAV_ITEMS.length - 1, Math.round(finalFloat)));
-      setDragAxis('none');
-      setVelocity(0);
-      setDragIndexFloat(targetIdx);
-      triggerBubblePop();
-      const targetTab = NAV_ITEMS[targetIdx];
-      if (targetTab && targetTab.id !== activeTab) {
-        onNavigate({name: 'tabs', tab: targetTab.id});
-      }
-      return;
-    }
-
-    setDragAxis('none');
+    startProgressRef.current = expandedRef.current ? 1 : 0;
+    velocityRef.current = 0;
   };
 
   const handleItemClick = (id: PrimaryTab) => {
-    if (didDragRef.current) {
-      didDragRef.current = false;
-      return;
+    if (didDragRef.current) return;
+    const idx = NAV_ITEMS.findIndex((i) => i.id === id);
+    if (idx >= 0) {
+      floatIdxRef.current = idx;
+      triggerPop();
     }
-    triggerBubblePop();
-    if (expanded) setExpanded(false);
+    setExpanded(false);
+    expandedRef.current = false;
+    applyRailProgress(0, false);
     if (id !== activeTab) {
       onNavigate({name: 'tabs', tab: id});
     }
   };
 
   const handleSearchClick = () => {
-    if (didDragRef.current) {
-      didDragRef.current = false;
-      return;
-    }
-    if (expanded) setExpanded(false);
+    if (didDragRef.current) return;
+    setExpanded(false);
+    expandedRef.current = false;
+    applyRailProgress(0, false);
     onNavigate({name: isManga ? 'manga-search' : 'search'});
   };
 
-  const toggleExpand = (e: React.MouseEvent<HTMLButtonElement>) => {
+  const handleToggleExpand = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    if (didDragRef.current) {
-      didDragRef.current = false;
-      return;
-    }
-    setExpanded((prev) => !prev);
+    if (didDragRef.current) return;
+    const next = !expandedRef.current;
+    expandedRef.current = next;
+    setExpanded(next);
+    applyRailProgress(next ? 1 : 0, false);
   };
 
-  const isDraggingX = dragAxis === 'x';
-  const isDraggingY = dragAxis === 'y';
-  const previewIdx = Math.round(dragIndexFloat);
-  const clipRightPx = Math.max(0, Math.round((1 - expandProgress) * (EXPANDED_W - collapsedW)));
-  const labelOpacity = Math.max(0, Math.min(1, (expandProgress - 0.22) / 0.65));
-  const labelShiftX = (1 - labelOpacity) * -8;
-  const speed = Math.min(1, Math.abs(velocity));
-  const dir = velocity >= 0 ? 1 : -1;
-  const bubbleScaleX = isDraggingY ? 1.18 - speed * 0.14 : bubblePulse ? 1.07 : 1;
-  const bubbleScaleY = isDraggingY ? 1.12 + speed * 0.22 : bubblePulse ? 0.92 : 1;
-  const bubbleSkewY = isDraggingY ? -velocity * 5 : 0;
   const iconColW = collapsedW - TRACK_PAD * 2;
   const railLeft = collapsedW >= 52 ? '0.75rem' : '0.5rem';
-  const railHeightTransition = isDraggingX
-    ? 'none'
-    : 'clip-path 240ms cubic-bezier(0.22, 1, 0.36, 1)';
   const accentText = isManga ? 'text-sky-400' : 'text-orange-400';
 
   return (
     <>
-      {/* Ultra-light dismiss overlay only when drawer is expanded (zero blur) */}
       {expanded && (
         <button
           type="button"
           aria-label="Tutup menu samping"
-          onClick={() => setExpanded(false)}
-          className="fixed inset-0 z-30 bg-black/30 transition-opacity duration-200"
+          onClick={() => {
+            expandedRef.current = false;
+            setExpanded(false);
+            applyRailProgress(0, false);
+          }}
+          className="fixed inset-0 z-30 bg-black/30"
         />
       )}
 
       <aside
+        ref={asideRef}
         aria-label="Navigasi Samping"
         onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishPointer}
-        onPointerCancel={finishPointer}
         style={{
           left: `calc(${railLeft} + env(safe-area-inset-left, 0px))`,
-          width: `${EXPANDED_W}px`,
-          contain: 'layout style',
+          touchAction: 'none',
         }}
-        className={`fixed top-1/2 z-40 -translate-y-1/2 touch-none select-none ${
-          isDraggingX ? 'pointer-events-auto cursor-grabbing' : 'pointer-events-none'
-        }`}
+        className="fixed top-1/2 z-40 flex -translate-y-1/2 items-center select-none"
       >
-        {/* Fixed-width GPU-clipped Liquid Glass rail (zero reflow, zero backdrop-blur) */}
+        {/* Rail container: width driven directly via ref during drag for zero-rerender smoothness */}
         <div
+          ref={railRef}
           style={{
-            width: `${EXPANDED_W}px`,
-            clipPath: `inset(0px ${clipRightPx}px 0px 0px round 26px)`,
-            transition: railHeightTransition,
-            willChange: isDraggingX ? 'clip-path' : 'auto',
+            width: `${collapsedW}px`,
+            touchAction: 'none',
           }}
-          className="liquid-glass-pill pointer-events-auto relative overflow-hidden rounded-[26px] py-1"
+          className="liquid-glass-pill relative overflow-hidden rounded-[26px] py-1"
         >
-          {/* Main vertical nav track */}
           <nav
             ref={navTrackRef}
             aria-label="Menu Utama"
             className="relative flex flex-col px-1"
-            style={{paddingTop: `${TRACK_PAD}px`, paddingBottom: `${TRACK_PAD}px`}}
+            style={{
+              paddingTop: `${TRACK_PAD}px`,
+              paddingBottom: `${TRACK_PAD}px`,
+              touchAction: 'none',
+            }}
           >
-            {/* Trailing micro-bubbles only rendered while dragging vertically */}
-            {isDraggingY && (
-              <>
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: '13px',
-                    height: '13px',
-                    left: `${iconColW / 2 + TRACK_PAD}px`,
-                    top: `${TRACK_PAD + (dragIndexFloat + 0.5) * SLOT_H - dir * (22 + speed * 12)}px`,
-                    opacity: Math.max(0.28, speed * 0.9),
-                    transform: `translate(-50%, -50%) scale(${0.7 + speed * 0.45})`,
-                  }}
-                  className={`pointer-events-none absolute z-[1] rounded-full border border-white/65 shadow-[0_2px_8px_rgba(255,255,255,0.22)] ${
-                    isManga
-                      ? 'bg-[radial-gradient(circle_at_30%_28%,rgba(255,255,255,0.9),rgba(255,255,255,0.18)_62%,rgba(56,189,248,0.28))]'
-                      : 'bg-[radial-gradient(circle_at_30%_28%,rgba(255,255,255,0.9),rgba(255,255,255,0.18)_62%,rgba(249,115,22,0.28))]'
-                  }`}
-                />
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: '8px',
-                    height: '8px',
-                    left: `${iconColW / 2 + TRACK_PAD + 7}px`,
-                    top: `${TRACK_PAD + (dragIndexFloat + 0.5) * SLOT_H - dir * (35 + speed * 15)}px`,
-                    opacity: Math.max(0.18, speed * 0.72),
-                    transform: `translate(-50%, -50%) scale(${0.55 + speed * 0.4})`,
-                  }}
-                  className="pointer-events-none absolute z-[1] rounded-full border border-white/55 bg-[radial-gradient(circle_at_30%_30%,rgba(255,255,255,0.88),rgba(56,189,248,0.24)_75%)]"
-                />
-              </>
-            )}
+            {/* Pre-mounted trailing micro-bubbles (visibility toggled via opacity ref, zero mount jitter) */}
+            <span
+              ref={trail1Ref}
+              aria-hidden="true"
+              style={{
+                width: '12px',
+                height: '12px',
+                left: 0,
+                top: 0,
+                opacity: 0,
+              }}
+              className={`pointer-events-none absolute z-[1] rounded-full border border-white/65 ${
+                isManga
+                  ? 'bg-[radial-gradient(circle_at_30%_28%,rgba(255,255,255,0.9),rgba(255,255,255,0.18)_62%,rgba(56,189,248,0.28))]'
+                  : 'bg-[radial-gradient(circle_at_30%_28%,rgba(255,255,255,0.9),rgba(255,255,255,0.18)_62%,rgba(249,115,22,0.28))]'
+              }`}
+            />
+            <span
+              ref={trail2Ref}
+              aria-hidden="true"
+              style={{
+                width: '8px',
+                height: '8px',
+                left: 0,
+                top: 0,
+                opacity: 0,
+              }}
+              className="pointer-events-none absolute z-[1] rounded-full border border-white/55 bg-[radial-gradient(circle_at_30%_30%,rgba(255,255,255,0.88),rgba(56,189,248,0.24)_75%)]"
+            />
 
-            {/* Elastic Liquid Glass Bubble / Droplet Lens (GPU transform only, zero blur) */}
+            {/* Elastic Liquid Glass Bubble Lens */}
             <div
+              ref={bubbleRef}
               aria-hidden="true"
               style={{
                 height: `${SLOT_H}px`,
-                width: `${Math.round(iconColW + expandProgress * (EXPANDED_W - collapsedW))}px`,
                 left: `${TRACK_PAD}px`,
+                right: `${TRACK_PAD}px`,
                 top: `${TRACK_PAD}px`,
-                transform: `translate3d(0, ${dragIndexFloat * SLOT_H}px, 0) scale(${bubbleScaleX}, ${bubbleScaleY}) skewY(${bubbleSkewY}deg)`,
-                transition: isDraggingY
-                  ? 'transform 55ms cubic-bezier(0.22, 1, 0.36, 1)'
-                  : isDraggingX
-                    ? 'none'
-                    : 'transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1), width 210ms cubic-bezier(0.22, 1, 0.36, 1)',
-                willChange: isDraggingY ? 'transform' : 'auto',
+                transform: `translate3d(0, ${activeIdx * SLOT_H}px, 0)`,
               }}
-              className={`pointer-events-none absolute z-[2] rounded-full ${
-                isDraggingY
-                  ? isManga
-                    ? 'border border-white/75 bg-[radial-gradient(120%_95%_at_30%_16%,rgba(255,255,255,0.52)_0%,rgba(255,255,255,0.14)_46%,rgba(56,189,248,0.26)_100%)] shadow-[0_3px_10px_rgba(0,0,0,0.42),inset_0_1.5px_2px_rgba(255,255,255,0.85)]'
-                    : 'border border-white/75 bg-[radial-gradient(120%_95%_at_30%_16%,rgba(255,255,255,0.52)_0%,rgba(255,255,255,0.14)_46%,rgba(249,115,22,0.24)_100%)] shadow-[0_3px_10px_rgba(0,0,0,0.42),inset_0_1.5px_2px_rgba(255,255,255,0.85)]'
-                  : isManga
-                    ? 'border border-white/50 bg-[radial-gradient(120%_95%_at_30%_16%,rgba(255,255,255,0.36)_0%,rgba(255,255,255,0.09)_52%,rgba(56,189,248,0.22)_100%)] shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.72)]'
-                    : 'border border-white/50 bg-[radial-gradient(120%_95%_at_30%_16%,rgba(255,255,255,0.36)_0%,rgba(255,255,255,0.09)_52%,rgba(249,115,22,0.2)_100%)] shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.72)]'
+              className={`pointer-events-none absolute z-[2] rounded-full border border-white/50 ${
+                isManga
+                  ? 'bg-[radial-gradient(120%_95%_at_30%_16%,rgba(255,255,255,0.38)_0%,rgba(255,255,255,0.1)_50%,rgba(56,189,248,0.24)_100%)] shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.75)]'
+                  : 'bg-[radial-gradient(120%_95%_at_30%_16%,rgba(255,255,255,0.38)_0%,rgba(255,255,255,0.1)_50%,rgba(249,115,22,0.22)_100%)] shadow-[inset_0_1.5px_2px_rgba(255,255,255,0.75)]'
               }`}
             >
-              {/* Glossy curved bubble reflection highlight */}
-              <span
-                className={`absolute left-[18%] right-[18%] top-[12%] h-[30%] rounded-full bg-gradient-to-b from-white/80 to-transparent ${
-                  isDraggingY ? 'opacity-100' : 'opacity-70'
-                }`}
-              />
-              {/* Tiny specular bubble glint dot */}
-              <span
-                className={`absolute right-[20%] top-[24%] h-1.5 w-1.5 rounded-full bg-white/85 ${
-                  isDraggingY ? 'opacity-100' : 'opacity-65'
-                }`}
-              />
+              <span className="absolute left-[18%] right-[18%] top-[12%] h-[28%] rounded-full bg-gradient-to-b from-white/80 to-transparent opacity-80" />
+              <span className="absolute right-[20%] top-[24%] h-1.5 w-1.5 rounded-full bg-white/85 opacity-75" />
             </div>
 
             {NAV_ITEMS.map(({id, label, Icon}, idx) => {
-              const isHighlighted = isDraggingY ? previewIdx === idx : activeTab === id;
+              const isActive = activeTab === id;
               return (
                 <button
                   key={id}
+                  ref={(el) => {
+                    iconBtnRefs.current[idx] = el;
+                  }}
                   type="button"
                   aria-label={label}
-                  aria-current={activeTab === id ? 'page' : undefined}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => handleItemClick(id)}
-                  style={{height: `${SLOT_H}px`}}
-                  className={`relative z-10 flex w-full items-center rounded-[20px] transition-colors duration-150 ${
-                    isHighlighted ? accentText : 'text-zinc-300 hover:text-white'
+                  style={{height: `${SLOT_H}px`, touchAction: 'none'}}
+                  className={`relative z-10 flex w-full items-center overflow-hidden rounded-[20px] transition-colors duration-150 ${
+                    isActive ? accentText : 'text-zinc-300 hover:text-white'
                   }`}
                 >
                   <span
@@ -412,19 +548,15 @@ export function FloatingSideNav({
                   >
                     <Icon
                       className={`h-[19px] w-[19px] transition-transform duration-150 ${
-                        isHighlighted ? 'scale-110 stroke-[2.3]' : 'stroke-[1.85]'
+                        isActive ? 'scale-110 stroke-[2.3]' : 'stroke-[1.85]'
                       }`}
                     />
                   </span>
                   <span
-                    aria-hidden={labelOpacity < 0.1}
-                    style={{
-                      opacity: labelOpacity,
-                      transform: `translate3d(${labelShiftX}px, 0, 0)`,
-                      transition: isDraggingX
-                        ? 'none'
-                        : 'opacity 180ms ease-out, transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    ref={(el) => {
+                      labelRefs.current[idx] = el;
                     }}
+                    style={{opacity: 0, transform: 'translate3d(-6px, 0, 0)'}}
                     className="whitespace-nowrap pr-3 text-[13px] font-semibold tracking-tight text-white"
                   >
                     {label}
@@ -434,17 +566,15 @@ export function FloatingSideNav({
             })}
           </nav>
 
-          {/* Subtle divider */}
           <div className="mx-3 my-1 h-px bg-white/12" />
 
-          {/* Search action inside the rail */}
           <div className="px-1 pb-1">
             <button
               type="button"
               aria-label={isManga ? 'Cari Manga' : 'Cari Anime'}
               onClick={handleSearchClick}
-              style={{height: `${SLOT_H}px`}}
-              className="flex w-full items-center rounded-[20px] text-zinc-200 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white"
+              style={{height: `${SLOT_H}px`, touchAction: 'none'}}
+              className="flex w-full items-center overflow-hidden rounded-[20px] text-zinc-200 transition-colors duration-150 hover:bg-white/[0.08] hover:text-white"
             >
               <span
                 style={{width: `${iconColW}px`}}
@@ -453,14 +583,10 @@ export function FloatingSideNav({
                 <Search className={`h-[18px] w-[18px] ${accentText}`} />
               </span>
               <span
-                aria-hidden={labelOpacity < 0.1}
-                style={{
-                  opacity: labelOpacity,
-                  transform: `translate3d(${labelShiftX}px, 0, 0)`,
-                  transition: isDraggingX
-                    ? 'none'
-                    : 'opacity 180ms ease-out, transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                ref={(el) => {
+                  labelRefs.current[NAV_ITEMS.length] = el;
                 }}
+                style={{opacity: 0, transform: 'translate3d(-6px, 0, 0)'}}
                 className="whitespace-nowrap pr-3 text-[13px] font-semibold tracking-tight text-zinc-100"
               >
                 {isManga ? 'Cari Manga' : 'Cari Anime'}
@@ -469,19 +595,13 @@ export function FloatingSideNav({
           </div>
         </div>
 
-        {/* Compact edge grip pill: swipe or tap to reveal/hide menu names */}
+        {/* Edge grip pill: supports both tap AND swipe left/right */}
         <button
           type="button"
-          onClick={toggleExpand}
-          aria-label={expanded ? 'Ciutkan menu' : 'Geser atau buka nama menu'}
-          style={{
-            transform: `translate3d(${Math.round(collapsedW + expandProgress * (EXPANDED_W - collapsedW) - 5)}px, -50%, 0)`,
-            transition: isDraggingX
-              ? 'none'
-              : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
-            willChange: isDraggingX ? 'transform' : 'auto',
-          }}
-          className="pointer-events-auto absolute left-0 top-1/2 flex h-12 w-5 items-center justify-center rounded-r-xl border border-l-0 border-white/20 bg-[#12121D]/95 text-zinc-300 shadow-[2px_0_8px_rgba(0,0,0,0.4)] hover:text-white active:scale-95"
+          onClick={handleToggleExpand}
+          aria-label={expanded ? 'Ciutkan menu' : 'Buka nama menu'}
+          style={{touchAction: 'none'}}
+          className="-ml-1 flex h-12 w-5 shrink-0 items-center justify-center rounded-r-xl border border-l-0 border-white/20 bg-[#12121D]/95 text-zinc-300 shadow-[2px_0_8px_rgba(0,0,0,0.4)] hover:text-white active:scale-95"
         >
           <ChevronRight
             className={`h-3.5 w-3.5 transition-transform duration-200 ${

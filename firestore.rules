@@ -162,12 +162,12 @@ service cloud.firestore {
       let data = request.resource.data;
       return data.keys().hasAll([
           'uid', 'memberId', 'userName', 'amount', 'durationDays',
-          'method', 'targetNumber', 'senderName', 'status', 'createdAt', 'updatedAt'
+          'method', 'targetNumber', 'senderName', 'proofImage', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'uid', 'memberId', 'userName', 'orderType', 'packageId', 'points',
           'amount', 'durationDays',
-          'method', 'targetNumber', 'senderName', 'referenceCode',
+          'method', 'targetNumber', 'senderName', 'referenceCode', 'proofImage',
           'status', 'createdAt', 'updatedAt'
         ])
         && data.uid == request.auth.uid
@@ -175,10 +175,14 @@ service cloud.firestore {
         && isNonEmptyString(data.userName, 1, 50)
         && data.amount is int
         && data.durationDays is int
-        && data.method == 'dana'
-        && data.targetNumber == '081572987102'
+        && data.method == 'qris'
+        && data.targetNumber == 'ID1025391344013'
         && isNonEmptyString(data.senderName, 2, 60)
         && isOptionalString(data, 'referenceCode', 64)
+        && data.proofImage is string
+        && data.proofImage.size() >= 100
+        && data.proofImage.size() <= 450000
+        && data.proofImage.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
         && data.status == 'pending'
         && data.createdAt == request.time
         && data.updatedAt == request.time
@@ -212,12 +216,21 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'memberId', 'userName', 'orderType', 'packageId', 'points', 'diamonds',
           'amount', 'durationDays',
-          'method', 'targetNumber', 'senderName', 'referenceCode',
+          'method', 'targetNumber', 'senderName', 'referenceCode', 'proofImage',
           'status', 'approvedUntil', 'createdAt', 'updatedAt', 'reviewedAt'
         ])
         && data.diff(resource.data).affectedKeys().hasOnly(['status', 'approvedUntil', 'reviewedAt', 'updatedAt'])
         && resource.data.status == 'pending'
         && data.status in ['approved', 'rejected']
+        && (
+          data.status == 'rejected'
+          || (
+            'proofImage' in resource.data
+            && resource.data.proofImage is string
+            && resource.data.proofImage.size() >= 100
+            && resource.data.proofImage.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+          )
+        )
         && data.uid == resource.data.uid
         && data.createdAt == resource.data.createdAt
         && isOptionalNumber(data, 'approvedUntil', 0, 9999999999999)
@@ -508,7 +521,7 @@ service cloud.firestore {
       allow delete: if isOwner(userId);
     }
 
-    // Manual DANA Payment Orders (Rp 5.000 / 7 days)
+    // QRIS Payment Orders (Toko Rex store · NMID ID1025391344013)
     match /payment_orders/{orderId} {
       allow get: if isValidId(orderId) && (isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid));
       allow list: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);

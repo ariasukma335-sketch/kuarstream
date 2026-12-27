@@ -16,9 +16,9 @@ const WAJIK_MIRRORS = [
   'https://wajik-anime-api.vercel.app',
   'https://wajik-anime-api-bice.vercel.app',
 ];
-const OPLOVERZ_ORIGIN = 'https://oploverz.am';
+const OPLOVERZ_ORIGIN = 'https://oploverz.here';
 const ANIMEINDO_ORIGIN = 'https://anime-indo.lol';
-const SAMEHADAKU_ORIGIN = 'https://v1.samehadaku.how';
+const SAMEHADAKU_ORIGIN = 'https://v1.samehadaku.si';
 const SAMEHADAKU_LI_ORIGIN = 'https://samehadaku.li';
 
 const SEARCH_ALIASES: Record<string, string[]> = {
@@ -231,15 +231,25 @@ async function fetchText(url: string, referer?: string, timeoutMs = 10000): Prom
   throw new Error('HTTP 503');
 }
 
+const wajikCooldown = new Map<string, number>();
+
 async function fetchWajik<T = unknown>(endpoint: string, ttlMs = 5 * 60 * 1000): Promise<T> {
   const cacheKey = `wajik:${endpoint}`;
   const fresh = getCached<T>(cacheKey);
   if (fresh) return fresh;
 
+  const cooldownUntil = wajikCooldown.get(endpoint) || 0;
+  if (Date.now() < cooldownUntil) {
+    const staleDuringCooldown = getCached<T>(cacheKey, true);
+    if (staleDuringCooldown) return staleDuringCooldown;
+    throw new Error(`Upstream HTTP 404 cooldown for ${endpoint}`);
+  }
+
   let lastErr: unknown = null;
+  let sawOnly404 = true;
   for (const base of WAJIK_MIRRORS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 11000);
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch(`${base}${endpoint}`, {
         signal: controller.signal,
@@ -250,21 +260,29 @@ async function fetchWajik<T = unknown>(endpoint: string, ttlMs = 5 * 60 * 1000):
         },
       });
       if (!res.ok) {
+        if (res.status !== 404) sawOnly404 = false;
         lastErr = new Error(`Upstream HTTP ${res.status} for ${endpoint}`);
         continue;
       }
       const json = (await res.json()) as {statusCode?: number; data?: T};
       if (!json || (json.statusCode && json.statusCode >= 400) || json.data == null) {
+        if (json?.statusCode !== 404) sawOnly404 = false;
         lastErr = new Error(`Upstream API returned status ${json?.statusCode ?? 'empty'}`);
         continue;
       }
+      wajikCooldown.delete(endpoint);
       setCached(cacheKey, json.data, ttlMs);
       return json.data;
     } catch (err) {
+      sawOnly404 = false;
       lastErr = err;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  if (sawOnly404) {
+    wajikCooldown.set(endpoint, Date.now() + 3 * 60 * 1000);
   }
 
   const stale = getCached<T>(cacheKey, true);
@@ -2130,21 +2148,300 @@ async function startServer() {
     res.json({ok: true, sources: ['wajik45-oploverz', 'animeindo'], uptime: process.uptime()});
   });
 
+  const fetchOploverzDirectHome = async (): Promise<{
+    popularToday: Array<Record<string, unknown>>;
+    latestRelease: Array<Record<string, unknown>>;
+  }> => {
+    const cacheKey = 'oploverz:direct:home';
+    const fresh = getCached<{
+      popularToday: Array<Record<string, unknown>>;
+      latestRelease: Array<Record<string, unknown>>;
+    }>(cacheKey);
+    if (fresh) return fresh;
+
+    const html = await fetchText(`${OPLOVERZ_ORIGIN}/`, OPLOVERZ_ORIGIN, 10000);
+
+    const parseCard = (block: string): Record<string, unknown> | null => {
+      const hrefMatch = block.match(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*title="([^"]+)"/i);
+      if (!hrefMatch) return null;
+      const href = hrefMatch[1].trim();
+      const rawTitle = decodeHtmlEntities(hrefMatch[2]);
+      if (!href || !rawTitle) return null;
+      const imgMatch = block.match(/<img[^>]+src="([^"]+)"/i);
+      const poster = imgMatch ? imgMatch[1].trim() : '';
+      const epxMatch = block.match(/<span class="epx">([^<]+)<\/span>/i);
+      const episode = epxMatch ? decodeHtmlEntities(epxMatch[1]).replace(/\s+/g, ' ').trim() : '';
+      const typeMatch = block.match(/<div class="typez[^"]*">([^<]+)<\/div>/i);
+      const type = typeMatch ? decodeHtmlEntities(typeMatch[1]) : 'TV';
+      const statusMatch =
+        block.match(/<b>Status:<\/b>\s*([^<]+)<\/li>/i) ||
+        block.match(/<div class="status[^"]*">([^<]+)<\/div>/i);
+      const status = statusMatch ? decodeHtmlEntities(statusMatch[1]) : 'Ongoing';
+      const relMatch = block.match(/<b>Released on:<\/b>\s*([^<]+)<\/li>/i);
+      const releaseTime = relMatch ? decodeHtmlEntities(relMatch[1]) : '';
+      const seriesHrefMatch = block.match(/<a[^>]+href="(https?:\/\/[^"]+\/anime\/([^"/]+)\/?)"/i);
+      const episodeSlug = extractSlugFromHref(href);
+      const seriesName = cleanSeriesName('', rawTitle);
+      const slug = seriesHrefMatch
+        ? seriesHrefMatch[2].trim()
+        : deriveAnimeSlugFromEpisodeSlug(episodeSlug);
+      if (slug && poster) posterIndex.set(slug, poster);
+      return {
+        title: rawTitle,
+        seriesName,
+        slug,
+        episodeSlug,
+        href,
+        poster,
+        type,
+        episode,
+        status,
+        releaseTime,
+      };
+    };
+
+    const popularToday: Array<Record<string, unknown>> = [];
+    const seenPopular = new Set<string>();
+    const bsBlocks = html.match(/<article[^>]*class="bs"[^>]*>[\s\S]*?<\/article>/gi) || [];
+    for (const block of bsBlocks) {
+      const card = parseCard(block);
+      if (!card) continue;
+      const key = String(card.slug || card.episodeSlug);
+      if (!key || seenPopular.has(key)) continue;
+      seenPopular.add(key);
+      popularToday.push(card);
+      if (popularToday.length >= 12) break;
+    }
+
+    const latestRelease: Array<Record<string, unknown>> = [];
+    const seenLatest = new Set<string>();
+    const s6Blocks = html.match(/<article[^>]*class="stylesix"[^>]*>[\s\S]*?<\/article>/gi) || [];
+    for (const block of s6Blocks) {
+      const card = parseCard(block);
+      if (!card) continue;
+      const key = String(card.episodeSlug || card.slug);
+      if (!key || seenLatest.has(key)) continue;
+      seenLatest.add(key);
+      latestRelease.push(card);
+    }
+
+    const result = {popularToday, latestRelease};
+    if (popularToday.length > 0 || latestRelease.length > 0) {
+      setCached(cacheKey, result, 4 * 60 * 1000);
+    }
+    return result;
+  };
+
+  const fetchSamehadakuDirectHome = async (): Promise<{
+    popularToday: Array<Record<string, unknown>>;
+    latestRelease: Array<Record<string, unknown>>;
+  }> => {
+    const cacheKey = 'samehadaku:direct:home';
+    const fresh = getCached<{
+      popularToday: Array<Record<string, unknown>>;
+      latestRelease: Array<Record<string, unknown>>;
+    }>(cacheKey);
+    if (fresh) return fresh;
+
+    const html = await fetchText(`${SAMEHADAKU_ORIGIN}/anime-terbaru/`, SAMEHADAKU_ORIGIN, 10000);
+    const items: Array<Record<string, unknown>> = [];
+    const seen = new Set<string>();
+    const re =
+      /<li[^>]*itemscope[\s\S]*?<a href="(https?:\/\/[^"]+\/([^"/]+)\/?)"[^>]*title="([^"]+)"[\s\S]*?<img[^>]+src="([^"]+)"/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(html)) !== null) {
+      const href = m[1].trim();
+      const rawEpSlug = m[2].trim();
+      const rawTitle = decodeHtmlEntities(m[3]);
+      const poster = m[4].trim();
+      if (!rawEpSlug || !rawTitle || seen.has(rawEpSlug)) continue;
+      seen.add(rawEpSlug);
+      const episodeSlug = `sh--${rawEpSlug}`;
+      const seriesName = cleanSeriesName('', rawTitle);
+      const slug = `sh--${deriveAnimeSlugFromEpisodeSlug(rawEpSlug)}`;
+      const epMatch = rawTitle.match(/Episode\s+\d+/i);
+      if (slug && poster) posterIndex.set(slug, poster);
+      items.push({
+        title: rawTitle,
+        seriesName,
+        slug,
+        episodeSlug,
+        href,
+        poster,
+        type: 'TV',
+        episode: epMatch ? epMatch[0] : '',
+        status: 'Ongoing',
+      });
+      if (items.length >= 24) break;
+    }
+
+    const result = {
+      popularToday: items.slice(0, 10),
+      latestRelease: items,
+    };
+    if (items.length > 0) {
+      setCached(cacheKey, result, 4 * 60 * 1000);
+    }
+    return result;
+  };
+
+  const fetchOploverzDirectDetail = async (rawSlug: string): Promise<Record<string, unknown> | null> => {
+    const cacheKey = `oploverz:direct:detail:${rawSlug}`;
+    const fresh = getCached<Record<string, unknown>>(cacheKey);
+    if (fresh) return fresh;
+    try {
+      const html = await fetchText(
+        `${OPLOVERZ_ORIGIN}/anime/${safeEncodeSlug(rawSlug)}/`,
+        OPLOVERZ_ORIGIN,
+        10000,
+      );
+      const titleMatch = html.match(/<h1[^>]*class="entry-title"[^>]*>([^<]+)<\/h1>/i);
+      const title = titleMatch ? decodeHtmlEntities(titleMatch[1]) : '';
+      if (!title) return null;
+
+      const imgMatch = html.match(/<div class="thumb"[^>]*>[\s\S]*?<img[^>]+src="([^"]+)"/i);
+      const poster = imgMatch ? imgMatch[1].trim() : '';
+      if (poster) posterIndex.set(rawSlug, poster);
+
+      const synMatch = html.match(/class="entry-content"[^>]*>([\s\S]*?)<\/div>/i);
+      const paragraphList = synMatch
+        ? Array.from(synMatch[1].matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi))
+            .map((p) => decodeHtmlEntities(p[1]))
+            .filter(Boolean)
+        : [];
+      if (paragraphList.length === 0 && synMatch) {
+        const plain = decodeHtmlEntities(synMatch[1]);
+        if (plain) paragraphList.push(plain);
+      }
+
+      const info: Record<string, string> = {};
+      for (const m of html.matchAll(/<span><b>([^<]+)<\/b>\s*([^<]*)<\/span>/gi)) {
+        info[decodeHtmlEntities(m[1]).replace(/:$/, '').toLowerCase()] = decodeHtmlEntities(m[2]);
+      }
+
+      const genres = Array.from(html.matchAll(/rel="tag">([^<]+)<\/a>/gi))
+        .map((m) => decodeHtmlEntities(m[1]))
+        .filter((g) => g && !/^studio /i.test(g));
+
+      const ratingMatch = html.match(/Rating\s*([0-9.]+)/i);
+      const episodeList: DetailEpisodeItem[] = [];
+      const seenEp = new Set<string>();
+      for (const m of html.matchAll(/<li[^>]*data-index="\d+"[^>]*>([\s\S]*?)<\/li>/gi)) {
+        const block = m[1];
+        const linkMatch = block.match(/href="(https?:\/\/[^"]+)"/i);
+        if (!linkMatch) continue;
+        const href = linkMatch[1].trim();
+        const epSlug = extractSlugFromHref(href);
+        if (!epSlug || seenEp.has(epSlug)) continue;
+        seenEp.add(epSlug);
+        const numMatch = block.match(/class="epl-num">([^<]+)<\/div>/i);
+        const ttlMatch = block.match(/class="epl-title">([^<]+)<\/div>/i);
+        const dateMatch = block.match(/class="epl-date">([^<]+)<\/div>/i);
+        episodeList.push({
+          episode: numMatch ? decodeHtmlEntities(numMatch[1]).trim() : epSlug,
+          title: ttlMatch ? decodeHtmlEntities(ttlMatch[1]).trim() : title,
+          date: dateMatch ? decodeHtmlEntities(dateMatch[1]).trim() : '',
+          href,
+        });
+      }
+
+      if (episodeList.length === 0) return null;
+      const details: Record<string, unknown> = {
+        title,
+        poster,
+        status: info.status || 'Ongoing',
+        studio: info.studio || '',
+        duration: info.duration || '',
+        season: info.season || '',
+        type: info.type || 'TV',
+        rating: ratingMatch ? ratingMatch[1] : '',
+        releasedOn: info.released || '',
+        synopsis: {paragraphList},
+        genres,
+        episodeList,
+      };
+      setCached(cacheKey, details, 10 * 60 * 1000);
+      return details;
+    } catch {
+      return null;
+    }
+  };
+
+  const fetchOploverzDirectEpisode = async (epSlug: string): Promise<Record<string, unknown> | null> => {
+    try {
+      const html = await fetchText(
+        `${OPLOVERZ_ORIGIN}/${safeEncodeSlug(epSlug)}/`,
+        OPLOVERZ_ORIGIN,
+        10000,
+      );
+      const servers = prioritizeAndFilterServers(await fetchOploverzDirectServers(epSlug));
+      const titleMatch = html.match(/<h1[^>]*class="entry-title"[^>]*>([^<]+)<\/h1>/i);
+      const title = titleMatch ? decodeHtmlEntities(titleMatch[1]) : epSlug.replace(/-/g, ' ');
+      const epNum = (title.match(/Episode\s+0*(\d+)/i) || epSlug.match(/episode-0*(\d+)/i) || [])[1] || '1';
+      const seriesName = cleanSeriesName('', title);
+      const seriesHrefMatch = html.match(
+        /<div class="detpost"[\s\S]*?<a[^>]+href="(https?:\/\/[^"]+\/anime\/([^"/]+)\/?)"/i,
+      ) || html.match(/href="(https?:\/\/[^"]+\/anime\/(?!list-mode\/?)([^"/]+)\/?)"/i);
+      const seriesSlug = seriesHrefMatch
+        ? seriesHrefMatch[2].trim()
+        : deriveAnimeSlugFromEpisodeSlug(epSlug);
+
+      const prevMatch = html.match(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*rel="prev"/i);
+      const nextMatch = html.match(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*rel="next"/i);
+      const prevEpisodeSlug = prevMatch ? extractSlugFromHref(prevMatch[1]) : '';
+      const nextEpisodeSlug = nextMatch ? extractSlugFromHref(nextMatch[1]) : '';
+
+      const [shServers, shLiServers, aiServers] = await Promise.all([
+        fetchSamehadakuServers(seriesName, epNum),
+        fetchSamehadakuLiServers(seriesName, epNum),
+        fetchAnimeIndoServersByTitle(seriesName, epNum),
+      ]);
+      const seenUrls = new Set(servers.map((s) => s.url));
+      const merged = [...servers];
+      for (const srv of [...aiServers, ...shServers, ...shLiServers]) {
+        if (!seenUrls.has(srv.url)) {
+          seenUrls.add(srv.url);
+          merged.push(srv);
+        }
+      }
+      const finalServers = prioritizeAndFilterServers(merged);
+      if (finalServers.length === 0) return null;
+
+      return {
+        title,
+        episodeNumber: epNum,
+        episodeSlug: epSlug,
+        seriesName,
+        seriesSlug,
+        streamingUrl: finalServers[0].url,
+        releasedOn: 'Sub Indo',
+        hasPrevEpisode: Boolean(prevEpisodeSlug),
+        prevEpisodeSlug,
+        hasNextEpisode: Boolean(nextEpisodeSlug),
+        nextEpisodeSlug,
+        servers: finalServers,
+        download: [],
+      };
+    } catch {
+      return null;
+    }
+  };
+
   app.get('/api/anime/home', async (_req, res) => {
     try {
-      const [homeData, catalog] = await Promise.all([
+      const [homeResult, catalog] = await Promise.all([
         fetchWajik<{
           popularToday?: {animeList?: Array<Record<string, unknown>>};
           latestRelease?: {animeList?: Array<Record<string, unknown>>};
-        }>('/oploverz/home', 4 * 60 * 1000),
+        }>('/oploverz/home', 4 * 60 * 1000).catch(() => null),
         getUnifiedCatalog().catch(() => ({sections: [], all: [], byTitle: new Map<string, string>()})),
       ]);
 
       const normalizeHomeItem = (item: Record<string, unknown>) => {
         const epHref = String(item.href || '');
-        const episodeSlug = extractSlugFromHref(epHref);
+        const episodeSlug = String(item.episodeSlug || extractSlugFromHref(epHref));
         const seriesName = cleanSeriesName(String(item.seriesName || ''), String(item.title || ''));
-        const slug = resolveSlug(seriesName, episodeSlug, catalog.byTitle);
+        const slug = String(item.slug || resolveSlug(seriesName, episodeSlug, catalog.byTitle));
         const poster = String(item.poster || '');
         if (slug && poster) posterIndex.set(slug, poster);
         return {
@@ -2155,17 +2452,57 @@ async function startServer() {
         };
       };
 
-      res.json({
-        statusCode: 200,
-        data: {
-          popularToday: (homeData.popularToday?.animeList || []).map(normalizeHomeItem),
-          latestRelease: (homeData.latestRelease?.animeList || []).map(normalizeHomeItem),
-        },
+      const wajikPopular = (homeResult?.popularToday?.animeList || []).map(normalizeHomeItem);
+      const wajikLatest = (homeResult?.latestRelease?.animeList || []).map(normalizeHomeItem);
+
+      if (wajikPopular.length > 0 || wajikLatest.length > 0) {
+        return res.json({
+          statusCode: 200,
+          data: {
+            popularToday: wajikPopular,
+            latestRelease: wajikLatest,
+          },
+        });
+      }
+
+      // Direct Oploverz fallback (immune to Wajik45 Vercel 404 outages)
+      try {
+        const opHome = await fetchOploverzDirectHome();
+        if (opHome.popularToday.length > 0 || opHome.latestRelease.length > 0) {
+          return res.json({
+            statusCode: 200,
+            source: 'oploverz-direct',
+            data: {
+              popularToday: opHome.popularToday.map(normalizeHomeItem),
+              latestRelease: opHome.latestRelease.map(normalizeHomeItem),
+            },
+          });
+        }
+      } catch {
+        // Proceed to Samehadaku fallback
+      }
+
+      // Secondary Samehadaku direct fallback
+      const shHome = await fetchSamehadakuDirectHome();
+      if (shHome.popularToday.length > 0 || shHome.latestRelease.length > 0) {
+        return res.json({
+          statusCode: 200,
+          source: 'samehadaku-direct',
+          data: {
+            popularToday: shHome.popularToday,
+            latestRelease: shHome.latestRelease,
+          },
+        });
+      }
+
+      res.status(502).json({
+        statusCode: 502,
+        error: 'Semua sumber beranda anime sedang tidak tersedia. Coba lagi sebentar.',
       });
     } catch (err) {
       res.status(502).json({
         statusCode: 502,
-        error: err instanceof Error ? err.message : 'Gagal memuat beranda Wajik45 API',
+        error: err instanceof Error ? err.message : 'Gagal memuat beranda anime',
       });
     }
   });
@@ -2436,6 +2773,10 @@ async function startServer() {
       const hit = await tryWajikDetail(slug);
       return res.json({statusCode: 200, slug: hit.slug, data: hit.details});
     } catch {
+      const opDirect = await fetchOploverzDirectDetail(slug);
+      if (opDirect && Array.isArray(opDirect.episodeList) && opDirect.episodeList.length > 0) {
+        return res.json({statusCode: 200, slug, data: opDirect});
+      }
       const shDirect = await fetchSamehadakuDetail(slug);
       if (shDirect && Array.isArray(shDirect.episodeList) && shDirect.episodeList.length > 0) {
         return res.json({statusCode: 200, slug: `sh--${slug}`, data: shDirect});
@@ -2584,6 +2925,10 @@ async function startServer() {
         },
       });
     } catch {
+      const opEp = await fetchOploverzDirectEpisode(slug);
+      if (opEp) {
+        return res.json({statusCode: 200, data: opEp});
+      }
       const shEp = await fetchSamehadakuEpisodeBySlug(slug);
       if (shEp) {
         return res.json({statusCode: 200, data: shEp});

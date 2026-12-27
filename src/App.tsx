@@ -7,13 +7,20 @@ import {MinigameModal} from './components/MinigameModal';
 import {NotificationSheet} from './components/NotificationSheet';
 import {PointStoreModal} from './components/PointStoreModal';
 import {PremiumModal} from './components/PremiumModal';
+import {SpinChestButton} from './components/SpinChestButton';
 import {TopHeader} from './components/TopHeader';
 import {useAppStore} from './hooks/useAppStore';
 import {useMangaStore} from './hooks/useMangaStore';
 import {fetchHomeFeed, fetchSchedule} from './lib/api';
 import {subscribeFriendships, syncPublicProfile} from './lib/friendService';
+import {SPIN_COST} from './lib/gacha';
 import {fetchMangaHome} from './lib/mangaApi';
-import {configureNativeSystemBars} from './lib/nativeBridge';
+import {
+  configureNativeSystemBars,
+  exitNativeApp,
+  isNativeCapacitorApp,
+  registerNativeBackButton,
+} from './lib/nativeBridge';
 import type {
   ActiveRoute,
   FriendshipItem,
@@ -24,6 +31,7 @@ import type {
 import type {ContentMode, MangaHomeData} from './types/manga';
 import {CatalogView} from './views/CatalogView';
 import {DetailView} from './views/DetailView';
+import {GachaView} from './views/GachaView';
 import {GlobalChatView} from './views/GlobalChatView';
 import {HomeView} from './views/HomeView';
 import {KoleksiView} from './views/KoleksiView';
@@ -71,11 +79,15 @@ export default function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [showPointStore, setShowPointStore] = useState(false);
+  const [showExitHint, setShowExitHint] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
   const [friendships, setFriendships] = useState<FriendshipItem[]>([]);
   const [selectedMember, setSelectedMember] = useState<PublicMemberProfile | null>(null);
   const hasAutoPromptedAuthRef = useRef(false);
   const lastPublicSyncHashRef = useRef('');
+  const lastBackPressRef = useRef(0);
+  const exitHintTimerRef = useRef<number | null>(null);
+  const handleHardwareBackRef = useRef<() => boolean>(() => false);
 
   const store = useAppStore();
   const mangaStore = useMangaStore();
@@ -257,6 +269,95 @@ export default function App() {
     }, 220);
   }, [isClosing]);
 
+  // Keep latest back-button logic in a ref so popstate/native listeners never read stale state
+  handleHardwareBackRef.current = () => {
+    if (selectedMember) {
+      setSelectedMember(null);
+      return true;
+    }
+    if (showPointStore) {
+      setShowPointStore(false);
+      return true;
+    }
+    if (showPremiumModal) {
+      setShowPremiumModal(false);
+      return true;
+    }
+    if (showNotifications) {
+      setShowNotifications(false);
+      return true;
+    }
+    if (showMinigame) {
+      setShowMinigame(false);
+      return true;
+    }
+    if (store.authModalOpen) {
+      store.closeAuthModal();
+      return true;
+    }
+    if (routeStack.length > 1) {
+      goBack();
+      return true;
+    }
+    if (currentRoute.name === 'tabs' && currentRoute.tab !== 'beranda') {
+      navigate({name: 'tabs', tab: 'beranda'});
+      return true;
+    }
+    // On root Beranda: require double-back within 2.2s before exiting
+    const now = Date.now();
+    if (now - lastBackPressRef.current < 2200) {
+      setShowExitHint(false);
+      if (isNativeCapacitorApp()) {
+        exitNativeApp();
+      }
+      return false;
+    }
+    lastBackPressRef.current = now;
+    setShowExitHint(true);
+    if (exitHintTimerRef.current) window.clearTimeout(exitHintTimerRef.current);
+    exitHintTimerRef.current = window.setTimeout(() => {
+      setShowExitHint(false);
+      exitHintTimerRef.current = null;
+    }, 2200);
+    return true;
+  };
+
+  // Intercept Android hardware back / gesture back (both WebView popstate and optional Capacitor App plugin)
+  useEffect(() => {
+    const pushGuard = () => {
+      try {
+        window.history.pushState({kurastreamGuard: true}, '');
+      } catch {
+        // Ignore history restrictions
+      }
+    };
+
+    if (!(window.history.state && window.history.state.kurastreamGuard)) {
+      pushGuard();
+    }
+
+    const onPopState = () => {
+      const handled = handleHardwareBackRef.current();
+      if (handled) {
+        pushGuard();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    const removeNative = registerNativeBackButton(() => {
+      const handled = handleHardwareBackRef.current();
+      if (!handled && isNativeCapacitorApp()) {
+        exitNativeApp();
+      }
+    });
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (removeNative) removeNative();
+      if (exitHintTimerRef.current) window.clearTimeout(exitHintTimerRef.current);
+    };
+  }, []);
+
   const activeTab = currentRoute.name === 'tabs' ? currentRoute.tab : undefined;
   const showSideNav = currentRoute.name === 'tabs';
   const isMangaReader = currentRoute.name === 'manga-reader';
@@ -393,15 +494,26 @@ export default function App() {
             onUpdateName={store.updateProfileName}
             onUpdateBanner={store.updateProfileBanner}
             onUpdateAvatar={store.updateProfileAvatar}
-            onSpinGacha={store.spinGacha}
             onOpenPremiumModal={() => setShowPremiumModal(true)}
-            onOpenPointStore={() => setShowPointStore(true)}
             onOpenAuth={store.openAuthModal}
             onSignOut={() => void store.signOutUser()}
             onNavigate={navigate}
             onOpenMinigame={() => setShowMinigame(true)}
             friendships={friendships}
             onViewMember={setSelectedMember}
+          />
+        )}
+
+        {currentRoute.name === 'gacha' && (
+          <GachaView
+            profile={store.profile}
+            isAuthenticated={store.isAuthenticated}
+            onSpinGacha={store.spinGacha}
+            onUpdateAvatar={store.updateProfileAvatar}
+            onUpdateBanner={store.updateProfileBanner}
+            onOpenPointStore={() => setShowPointStore(true)}
+            onOpenAuth={store.openAuthModal}
+            onBack={goBack}
           />
         )}
 
@@ -539,6 +651,14 @@ export default function App() {
         />
       )}
 
+      {currentRoute.name === 'tabs' && currentRoute.tab === 'beranda' && (
+        <SpinChestButton
+          points={Math.max(0, Math.floor(store.profile.points || 0))}
+          spinCost={SPIN_COST}
+          onClick={() => navigate({name: 'gacha'})}
+        />
+      )}
+
       <MinigameModal open={showMinigame} onClose={() => setShowMinigame(false)} />
 
       <NotificationSheet
@@ -588,6 +708,16 @@ export default function App() {
         isMangaMode={isMangaMode}
         onFinish={() => setSplashDone(true)}
       />
+
+      {showExitHint && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-8 left-1/2 z-[100] -translate-x-1/2 rounded-full border border-white/18 bg-[#12121D]/95 px-4 py-2 text-xs font-semibold text-zinc-100 shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
+        >
+          Tekan kembali sekali lagi untuk keluar
+        </div>
+      )}
     </div>
   );
 }

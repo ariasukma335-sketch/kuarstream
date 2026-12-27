@@ -47,7 +47,7 @@ import {
   RARITY_META,
   getBannerItemById,
 } from '../lib/gacha';
-import {DANA_NUMBER, formatShortDate} from '../lib/paymentConfig';
+import {QRIS_MERCHANT_NAME, formatShortDate} from '../lib/paymentConfig';
 import type {
   ActiveRoute,
   HomeAnimeItem,
@@ -567,7 +567,7 @@ export function SettingsOverlay({
                   subtitle={
                     profile.isPremium && profile.premiumUntil
                       ? `VIP Aktif sampai ${formatShortDate(profile.premiumUntil)}`
-                      : `Rp 5.000 / minggu via DANA ${DANA_NUMBER}`
+                      : `Rp 5.000 / minggu via QRIS · ${QRIS_MERCHANT_NAME}`
                   }
                   onClick={() => {
                     onClose();
@@ -586,7 +586,7 @@ export function SettingsOverlay({
                     icon={<Shield className="h-4.5 w-4.5 text-sky-300" />}
                     iconBgClass="bg-sky-500/20"
                     title="Panel Admin Pembayaran"
-                    subtitle="Kelola konfirmasi transfer DANA"
+                    subtitle="Kelola konfirmasi transfer QRIS"
                     onClick={() => pushPage('admin')}
                   />
                 )}

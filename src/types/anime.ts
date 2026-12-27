@@ -253,10 +253,11 @@ export interface PaymentOrder {
   points?: number;
   amount: number;
   durationDays: number;
-  method: 'dana';
+  method: 'qris' | 'dana';
   targetNumber: string;
   senderName: string;
   referenceCode?: string;
+  proofImage?: string;
   status: 'pending' | 'approved' | 'rejected';
   approvedUntil?: number;
   createdAtMs: number;
@@ -293,6 +294,7 @@ export type ActiveRoute =
   | {name: 'search'; initialQuery?: string}
   | {name: 'detail'; slug: string; hintPoster?: string; hintTitle?: string}
   | {name: 'watch'; episodeSlug: string; animeSlug?: string; hintPoster?: string}
+  | {name: 'gacha'}
   | {name: 'manga-catalog'; initialGenre?: string; initialType?: 'all' | 'manga' | 'manhwa' | 'manhua'}
   | {name: 'manga-search'; initialQuery?: string}
   | {name: 'manga-detail'; slug: string; hintCover?: string; hintTitle?: string}

@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import {CheckCircle2, Clock, Coins, Sparkles, X, XCircle} from 'lucide-react';
 import {
   POINT_PACKAGES,
@@ -8,7 +8,7 @@ import {
 } from '../lib/paymentConfig';
 import {subscribeMyPaymentOrders} from '../lib/paymentService';
 import type {PaymentOrder, UserProfile} from '../types/anime';
-import {GooglePlayPaySheet, type PlayCheckoutItem} from './GooglePlayPaySheet';
+import {QrisPaymentSheet, type QrisCheckoutItem} from './QrisPaymentSheet';
 
 interface PointStoreModalProps {
   open: boolean;
@@ -24,14 +24,17 @@ export function PointStoreModal({
   isAuthenticated,
   profile,
   onOpenAuth,
-  onPointsCredited,
   onClose,
 }: PointStoreModalProps) {
-  const [checkoutItem, setCheckoutItem] = useState<PlayCheckoutItem | null>(null);
+  const [checkoutItem, setCheckoutItem] = useState<QrisCheckoutItem | null>(null);
   const [myOrders, setMyOrders] = useState<PaymentOrder[]>([]);
+  const handleCloseQris = useCallback(() => setCheckoutItem(null), []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCheckoutItem(null);
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !checkoutItem) onClose();
     };
@@ -63,6 +66,7 @@ export function PointStoreModal({
 
   return (
     <>
+      {!checkoutItem && (
       <div
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-4"
         role="dialog"
@@ -74,28 +78,29 @@ export function PointStoreModal({
           className="liquid-glass relative max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-amber-300/35 bg-[#0D0E16] p-5 space-y-4"
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup toko Poin Gacha"
-            className="liquid-glass-subtle absolute right-3.5 top-3.5 flex h-8 w-8 items-center justify-center rounded-full text-zinc-300 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
-
           {/* Header */}
-          <div className="flex items-center gap-3 pr-8">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-300/45 bg-gradient-to-br from-amber-400/30 to-orange-500/25 text-amber-200">
-              <Coins className="h-6 w-6" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-amber-300/45 bg-gradient-to-br from-amber-400/30 to-orange-500/25 text-amber-200">
+                <Coins className="h-6 w-6" />
+              </div>
+              <div className="min-w-0">
+                <h2 id="point-store-title" className="font-display text-lg font-extrabold text-white truncate">
+                  Top Up Poin Gacha
+                </h2>
+                <p className="text-xs text-zinc-300">
+                  Langsung masuk ke saldo Gacha setelah dikonfirmasi
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 id="point-store-title" className="font-display text-lg font-extrabold text-white">
-                Top Up Poin Gacha
-              </h2>
-              <p className="text-xs text-zinc-300">
-                Langsung masuk ke saldo Gacha setelah dikonfirmasi admin
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup toko Poin Gacha"
+              className="liquid-glass-subtle flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-300 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           {/* Live Points Balance */}
@@ -171,8 +176,8 @@ export function PointStoreModal({
           </div>
 
           <p className="text-center text-[11px] text-zinc-400">
-            Ketuk paket untuk bayar via QRIS, E-Wallet, Alfamart, atau DANA. Kamu juga tetap bisa
-            dapat +50 Poin gratis setiap nonton 5 menit.
+            Ketuk paket untuk scan QRIS. Kamu juga tetap bisa dapat +50 Poin gratis setiap nonton
+            5 menit.
           </p>
 
           {/* Latest Poin Order Status */}
@@ -185,7 +190,7 @@ export function PointStoreModal({
                 {latestOrder.status === 'pending' && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                     <Clock className="h-3 w-3" />
-                    Menunggu Admin
+                    Menunggu Konfirmasi
                   </span>
                 )}
                 {latestOrder.status === 'approved' && (
@@ -208,16 +213,17 @@ export function PointStoreModal({
           )}
         </div>
       </div>
+      )}
 
-      {/* Google Play-style 1-Click Payment Sheet */}
-      <GooglePlayPaySheet
+      {/* Unified QRIS Payment Sheet */}
+      <QrisPaymentSheet
         open={Boolean(checkoutItem)}
         item={checkoutItem}
         isAuthenticated={isAuthenticated}
         profile={profile}
+        liveOrders={myOrders}
         onOpenAuth={onOpenAuth}
-        onPointsCredited={onPointsCredited}
-        onClose={() => setCheckoutItem(null)}
+        onClose={handleCloseQris}
       />
     </>
   );

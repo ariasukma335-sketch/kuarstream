@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {AnimePoster} from '../components/AnimePoster';
+import {GlobalChatPreviewCard} from '../components/GlobalChatPreviewCard';
 import {formatRelativeTime} from '../lib/api';
 import type {
   ActiveRoute,
@@ -100,41 +101,8 @@ export function HomeView({
   const activeHero = heroSlides[heroIndex % Math.max(1, heroSlides.length)];
   const activeDayGroup = schedule.find((s) => s.day === selectedDay) || schedule[0];
 
-  if (loading && popularToday.length === 0 && latestRelease.length === 0) {
-    return (
-      <div className="space-y-5 pb-10 pt-4">
-        <div className="h-14 animate-pulse rounded-2xl bg-white/[0.08]" />
-        <div className="h-64 sm:h-80 animate-pulse rounded-3xl bg-white/[0.08]" />
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
-          {Array.from({length: 6}).map((_, i) => (
-            <div key={i} className="aspect-[3/4] animate-pulse rounded-2xl bg-white/[0.08]" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (error && popularToday.length === 0 && latestRelease.length === 0) {
-    return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
-        <div className="liquid-glass max-w-md rounded-3xl p-6">
-          <p className="font-display text-base font-bold text-white">Koneksi Wajik45 API Terganggu</p>
-          <p className="mt-1.5 text-sm text-zinc-300">{error}</p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="liquid-glass-orange mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-white"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Muat Ulang
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6 pb-10 pt-3">
+  const topCommunitySection = (
+    <div className="space-y-3">
       {/* Top Minigame Banner */}
       <button
         type="button"
@@ -154,6 +122,53 @@ export function HomeView({
           XO
         </span>
       </button>
+
+      {/* Compact Single-Line Chat Global Bar directly beneath Minigame */}
+      <GlobalChatPreviewCard
+        onOpenFullChat={() => onNavigate({name: 'tabs', tab: 'chat'})}
+      />
+    </div>
+  );
+
+  if (loading && popularToday.length === 0 && latestRelease.length === 0) {
+    return (
+      <div className="space-y-5 pb-10 pt-3">
+        {topCommunitySection}
+        <div className="h-64 sm:h-80 animate-pulse rounded-3xl bg-white/[0.08]" />
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
+          {Array.from({length: 6}).map((_, i) => (
+            <div key={i} className="aspect-[3/4] animate-pulse rounded-2xl bg-white/[0.08]" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (error && popularToday.length === 0 && latestRelease.length === 0) {
+    return (
+      <div className="space-y-5 pb-10 pt-3">
+        {topCommunitySection}
+        <div className="flex flex-col items-center justify-center py-6 text-center">
+          <div className="liquid-glass max-w-md rounded-3xl p-6">
+            <p className="font-display text-base font-bold text-white">Koneksi Sumber Anime Terganggu</p>
+            <p className="mt-1.5 text-sm text-zinc-300">{error}</p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="liquid-glass-orange mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-white"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Muat Ulang
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 pb-10 pt-3">
+      {topCommunitySection}
 
       {/* Hero Carousel Banner with Luminous Liquid Glass Dock (Swipeable!) */}
       {activeHero && (

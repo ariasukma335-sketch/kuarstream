@@ -16,6 +16,13 @@ interface CapacitorBridgeGlobal {
   Plugins?: {
     StatusBar?: NativeStatusBarPlugin;
     ScreenOrientation?: NativeScreenOrientationPlugin;
+    App?: {
+      addListener?: (
+        eventName: 'backButton',
+        listenerFunc: (event: {canGoBack: boolean}) => void,
+      ) => Promise<{remove: () => Promise<void>}>;
+      exitApp?: () => Promise<void>;
+    };
     FirebaseAuthentication?: {
       signInWithGoogle: (opts?: {
         skipNativeAuth?: boolean;
@@ -115,5 +122,41 @@ export async function unlockScreenOrientation(): Promise<void> {
     }
   } catch {
     // Ignore unsupported errors
+  }
+}
+
+export function registerNativeBackButton(handler: () => void): (() => void) | null {
+  const cap = getCapacitorGlobal();
+  const appPlugin = cap?.isNativePlatform?.() ? cap.Plugins?.App : undefined;
+  if (!appPlugin?.addListener) return null;
+
+  let removed = false;
+  let removeFn: (() => Promise<void>) | null = null;
+  void appPlugin
+    .addListener('backButton', () => {
+      handler();
+    })
+    .then((handle) => {
+      if (removed) {
+        void handle.remove().catch(() => {});
+      } else {
+        removeFn = handle.remove;
+      }
+    })
+    .catch(() => {});
+
+  return () => {
+    removed = true;
+    if (removeFn) {
+      void removeFn().catch(() => {});
+    }
+  };
+}
+
+export function exitNativeApp(): void {
+  const cap = getCapacitorGlobal();
+  const appPlugin = cap?.isNativePlatform?.() ? cap.Plugins?.App : undefined;
+  if (appPlugin?.exitApp) {
+    void appPlugin.exitApp().catch(() => {});
   }
 }

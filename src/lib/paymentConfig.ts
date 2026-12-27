@@ -1,10 +1,15 @@
-export const DANA_NUMBER = '081572987102';
+export const QRIS_MERCHANT_NAME = 'Toko Rex store';
+export const QRIS_NMID = 'ID1025391344013';
+export const QRIS_TERMINAL = 'A01';
+export const QRIS_IMAGE_PATH =
+  '/assets/aistudio/qr_ID1025391344013_28.12.26_1798405493_1798405493879_d87a8e5f.jpeg';
+
 export const WA_NUMBER = '6281572987102';
 export const PREMIUM_PRICE_IDR = 5000;
 export const PREMIUM_DURATION_DAYS = 7;
 export const PREMIUM_DURATION_MS = PREMIUM_DURATION_DAYS * 24 * 60 * 60 * 1000;
 export const ADMIN_EMAIL = 'aria.sukmawardana@gmail.com';
-export const LAST_DANA_SENDER_KEY = 'kurastream_last_dana_sender_v1';
+export const LAST_PAYER_NAME_KEY = 'kurastream_last_qris_sender_v1';
 
 export interface PointPackage {
   id: string;
@@ -69,19 +74,19 @@ export function getPointPackageById(packageId?: string): PointPackage | undefine
   return POINT_PACKAGES.find((p) => p.id === packageId);
 }
 
-export function getSavedDanaSender(): string {
+export function getSavedPayerName(): string {
   try {
-    return (localStorage.getItem(LAST_DANA_SENDER_KEY) || '').trim().slice(0, 60);
+    return (localStorage.getItem(LAST_PAYER_NAME_KEY) || '').trim().slice(0, 60);
   } catch {
     return '';
   }
 }
 
-export function saveDanaSender(name: string): void {
+export function savePayerName(name: string): void {
   try {
     const clean = name.trim().slice(0, 60);
     if (clean.length >= 2) {
-      localStorage.setItem(LAST_DANA_SENDER_KEY, clean);
+      localStorage.setItem(LAST_PAYER_NAME_KEY, clean);
     }
   } catch {
     // Ignore storage failures
@@ -100,7 +105,7 @@ export function formatShortDate(epochMs: number): string {
   });
 }
 
-export function buildDanaWhatsAppMessage(params: {
+export function buildQrisWhatsAppMessage(params: {
   orderId: string;
   memberId: string;
   userName: string;
@@ -112,15 +117,15 @@ export function buildDanaWhatsAppMessage(params: {
 }): string {
   const isPoints = params.orderType === 'points' && (params.points || 0) > 0;
   const header = isPoints
-    ? `Halo Admin KuraStream, saya sudah transfer *Top Up ${params.points?.toLocaleString('id-ID')} Poin Gacha (${formatRupiah(params.amount || 0)})* ke DANA *${DANA_NUMBER}*.`
-    : `Halo Admin KuraStream, saya sudah transfer *Premium Mingguan (Rp 5.000 / 7 hari)* ke DANA *${DANA_NUMBER}*.`;
+    ? `Halo Admin KuraStream, saya sudah transfer *Top Up ${params.points?.toLocaleString('id-ID')} Poin Gacha (${formatRupiah(params.amount || 0)})* via QRIS *${QRIS_MERCHANT_NAME}* (NMID: ${QRIS_NMID}).`
+    : `Halo Admin KuraStream, saya sudah transfer *Premium Mingguan (${formatRupiah(PREMIUM_PRICE_IDR)} / ${PREMIUM_DURATION_DAYS} hari)* via QRIS *${QRIS_MERCHANT_NAME}* (NMID: ${QRIS_NMID}).`;
 
   const lines = [
     header,
     '',
     `ID Member: #${params.memberId}`,
     `Nama Profil: ${params.userName}`,
-    `Nama Pengirim DANA: ${params.senderName}`,
+    `Nama Pengirim: ${params.senderName}`,
     `Order ID: ${params.orderId}`,
   ];
   if (params.referenceCode?.trim()) {
@@ -129,13 +134,13 @@ export function buildDanaWhatsAppMessage(params: {
   lines.push(
     '',
     isPoints
-      ? 'Saya lampirkan bukti transfernya. Mohon kirim Poin Gacha ke akun saya ya, terima kasih!'
-      : 'Saya lampirkan bukti transfernya. Mohon diaktifkan ya, terima kasih!',
+      ? 'Saya lampirkan bukti pembayaran QRIS. Mohon kirim Poin Gacha ke akun saya ya, terima kasih!'
+      : 'Saya lampirkan bukti pembayaran QRIS. Mohon diaktifkan ya, terima kasih!',
   );
   return lines.join('\n');
 }
 
-export function buildDanaWhatsAppUrl(params: {
+export function buildQrisWhatsAppUrl(params: {
   orderId: string;
   memberId: string;
   userName: string;
@@ -145,6 +150,5 @@ export function buildDanaWhatsAppUrl(params: {
   points?: number;
   amount?: number;
 }): string {
-  const text = buildDanaWhatsAppMessage(params);
-  return `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(text)}`;
+  return `https://wa.me/${WA_NUMBER}?text=${encodeURIComponent(buildQrisWhatsAppMessage(params))}`;
 }

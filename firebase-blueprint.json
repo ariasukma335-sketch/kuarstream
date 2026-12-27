@@ -266,7 +266,7 @@
     },
     "/payment_orders/{orderId}": {
       "schema": { "$ref": "#/entities/PaymentOrder" },
-      "description": "Manual DANA payment orders submitted by users and reviewed by the app owner."
+      "description": "QRIS payment orders (Toko Rex store / NMID ID1025391344013) submitted by users and verified by the app owner."
     },
     "/global_chat/{messageId}": {
       "schema": { "$ref": "#/entities/GlobalChatMessage" },

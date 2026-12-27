@@ -15,10 +15,10 @@ import {
 } from 'firebase/firestore';
 import {OperationType, auth, db, handleFirestoreError} from './firebase';
 import {
-  DANA_NUMBER,
   PREMIUM_DURATION_DAYS,
   PREMIUM_DURATION_MS,
   PREMIUM_PRICE_IDR,
+  QRIS_NMID,
   getPointPackageById,
 } from './paymentConfig';
 import type {PaymentOrder} from '../types/anime';
@@ -55,11 +55,15 @@ function mapPaymentOrder(id: string, data: Record<string, unknown>): PaymentOrde
         : undefined,
     amount: Number(data.amount || PREMIUM_PRICE_IDR),
     durationDays: Number(data.durationDays ?? (orderType === 'points' ? 0 : PREMIUM_DURATION_DAYS)),
-    method: 'dana',
-    targetNumber: String(data.targetNumber || DANA_NUMBER),
+    method: data.method === 'dana' ? 'dana' : 'qris',
+    targetNumber: String(data.targetNumber || QRIS_NMID),
     senderName: String(data.senderName || ''),
     referenceCode:
       typeof data.referenceCode === 'string' && data.referenceCode ? data.referenceCode : undefined,
+    proofImage:
+      typeof data.proofImage === 'string' && data.proofImage.startsWith('data:image/')
+        ? data.proofImage
+        : undefined,
     status,
     approvedUntil:
       typeof data.approvedUntil === 'number' && Number.isFinite(data.approvedUntil)
@@ -69,19 +73,35 @@ function mapPaymentOrder(id: string, data: Record<string, unknown>): PaymentOrde
   };
 }
 
-export async function submitDanaPaymentOrder(params: {
+function validateProofImage(proofImage: string): string {
+  const clean = (proofImage || '').trim();
+  if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(clean)) {
+    throw new Error('Wajib upload screenshot bukti transfer (JPG/PNG/WebP).');
+  }
+  if (clean.length < 100) {
+    throw new Error('File bukti transfer tidak valid. Coba pilih ulang gambar.');
+  }
+  if (clean.length > 450000) {
+    throw new Error('Ukuran bukti transfer terlalu besar setelah kompresi. Coba screenshot lain.');
+  }
+  return clean;
+}
+
+export async function submitQrisPremiumOrder(params: {
   uid: string;
   memberId: string;
   userName: string;
   senderName: string;
+  proofImage: string;
   referenceCode?: string;
 }): Promise<PaymentOrder> {
   const cleanSender = params.senderName.trim().slice(0, 60);
   if (cleanSender.length < 2) {
-    throw new Error('Nama pengirim DANA minimal 2 karakter.');
+    throw new Error('Nama pengirim minimal 2 karakter.');
   }
+  const cleanProof = validateProofImage(params.proofImage);
   const cleanRef = (params.referenceCode || '').trim().slice(0, 64);
-  const safeId = `dana_${Date.now()}_${Math.random().toString(36).slice(2, 8).replace(/[^a-zA-Z0-9]/g, '')}`;
+  const safeId = `qris_${Date.now()}_${Math.random().toString(36).slice(2, 8).replace(/[^a-zA-Z0-9]/g, '')}`;
   const path = `payment_orders/${safeId}`;
 
   const activeUid = auth.currentUser?.uid;
@@ -89,7 +109,8 @@ export async function submitDanaPaymentOrder(params: {
     throw new Error('Sesi login belum siap. Silakan masuk ulang dulu lalu coba lagi.');
   }
   const cleanMemberId = String(params.memberId || '1').trim().slice(0, 16) || '1';
-  const cleanUserName = String(params.userName || 'Otaku KuraStream').trim().slice(0, 50) || 'Otaku KuraStream';
+  const cleanUserName =
+    String(params.userName || 'Otaku KuraStream').trim().slice(0, 50) || 'Otaku KuraStream';
 
   const payload: Record<string, unknown> = {
     uid: activeUid,
@@ -98,9 +119,10 @@ export async function submitDanaPaymentOrder(params: {
     orderType: 'premium',
     amount: PREMIUM_PRICE_IDR,
     durationDays: PREMIUM_DURATION_DAYS,
-    method: 'dana',
-    targetNumber: DANA_NUMBER,
+    method: 'qris',
+    targetNumber: QRIS_NMID,
     senderName: cleanSender,
+    proofImage: cleanProof,
     status: 'pending',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -120,10 +142,11 @@ export async function submitDanaPaymentOrder(params: {
       orderType: 'premium',
       amount: PREMIUM_PRICE_IDR,
       durationDays: PREMIUM_DURATION_DAYS,
-      method: 'dana',
-      targetNumber: DANA_NUMBER,
+      method: 'qris',
+      targetNumber: QRIS_NMID,
       senderName: cleanSender,
       referenceCode: cleanRef || undefined,
+      proofImage: cleanProof,
       status: 'pending',
       createdAtMs: Date.now(),
     };
@@ -132,12 +155,13 @@ export async function submitDanaPaymentOrder(params: {
   }
 }
 
-export async function submitPointPaymentOrder(params: {
+export async function submitQrisPointOrder(params: {
   uid: string;
   memberId: string;
   userName: string;
   packageId: string;
   senderName: string;
+  proofImage: string;
   referenceCode?: string;
 }): Promise<PaymentOrder> {
   const pkg = getPointPackageById(params.packageId);
@@ -146,10 +170,11 @@ export async function submitPointPaymentOrder(params: {
   }
   const cleanSender = params.senderName.trim().slice(0, 60);
   if (cleanSender.length < 2) {
-    throw new Error('Nama pengirim DANA minimal 2 karakter.');
+    throw new Error('Nama pengirim minimal 2 karakter.');
   }
+  const cleanProof = validateProofImage(params.proofImage);
   const cleanRef = (params.referenceCode || '').trim().slice(0, 64);
-  const safeId = `pt_${Date.now()}_${Math.random().toString(36).slice(2, 8).replace(/[^a-zA-Z0-9]/g, '')}`;
+  const safeId = `qpt_${Date.now()}_${Math.random().toString(36).slice(2, 8).replace(/[^a-zA-Z0-9]/g, '')}`;
   const path = `payment_orders/${safeId}`;
 
   const activeUid = auth.currentUser?.uid;
@@ -157,7 +182,8 @@ export async function submitPointPaymentOrder(params: {
     throw new Error('Sesi login belum siap. Silakan masuk ulang dulu lalu coba lagi.');
   }
   const cleanMemberId = String(params.memberId || '1').trim().slice(0, 16) || '1';
-  const cleanUserName = String(params.userName || 'Otaku KuraStream').trim().slice(0, 50) || 'Otaku KuraStream';
+  const cleanUserName =
+    String(params.userName || 'Otaku KuraStream').trim().slice(0, 50) || 'Otaku KuraStream';
 
   const payload: Record<string, unknown> = {
     uid: activeUid,
@@ -168,9 +194,10 @@ export async function submitPointPaymentOrder(params: {
     points: pkg.totalPoints,
     amount: pkg.priceIdr,
     durationDays: 0,
-    method: 'dana',
-    targetNumber: DANA_NUMBER,
+    method: 'qris',
+    targetNumber: QRIS_NMID,
     senderName: cleanSender,
+    proofImage: cleanProof,
     status: 'pending',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -192,10 +219,11 @@ export async function submitPointPaymentOrder(params: {
       points: pkg.totalPoints,
       amount: pkg.priceIdr,
       durationDays: 0,
-      method: 'dana',
-      targetNumber: DANA_NUMBER,
+      method: 'qris',
+      targetNumber: QRIS_NMID,
       senderName: cleanSender,
       referenceCode: cleanRef || undefined,
+      proofImage: cleanProof,
       status: 'pending',
       createdAtMs: Date.now(),
     };
@@ -257,6 +285,9 @@ export async function approvePaymentOrder(order: PaymentOrder): Promise<{
   approvedUntil?: number;
   newPoints?: number;
 }> {
+  if (!order.proofImage || !/^data:image\/(jpeg|jpg|png|webp);base64,/.test(order.proofImage)) {
+    throw new Error('Tidak ada bukti transfer. Pesanan tidak dapat di-ACC.');
+  }
   const userRef = doc(db, 'users', order.uid);
   const orderRef = doc(db, 'payment_orders', order.id);
 
