@@ -312,18 +312,35 @@ jobs:
             '
           fi
 
-      - name: Cache Android debug keystore (keep SHA-1 identical across builds)
-        uses: actions/cache@v4
+      - name: Restore Android debug keystore (workspace cache)
+        id: ks_cache
+        uses: actions/cache/restore@v4
         with:
-          path: ~/.android/debug.keystore
-          key: kurastream-android-debug-keystore-v1
+          path: .kurastream-keystore
+          key: kurastream-android-debug-keystore-v2
+          restore-keys: |
+            kurastream-android-debug-keystore-
 
-      - name: Ensure persistent debug keystore exists
+      - name: Prepare persistent debug keystore
+        id: ks_prep
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          CACHE_HIT: ${{ steps.ks_cache.outputs.cache-hit }}
         run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
+          mkdir -p "$HOME/.android" .kurastream-keystore
+          KS_WORK=".kurastream-keystore/debug.keystore"
+          KS_HOME="$HOME/.android/debug.keystore"
+
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KS_WORK"
+            KS_SOURCE="Secret ANDROID_DEBUG_KEYSTORE_BASE64 (permanen)"
+            NEED_SAVE="false"
+          elif [ -f "$KS_WORK" ]; then
+            KS_SOURCE="Cache GitHub (tetap sama)"
+            NEED_SAVE="false"
+          else
             keytool -genkeypair -v \
-              -keystore ~/.android/debug.keystore \
+              -keystore "$KS_WORK" \
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
@@ -331,7 +348,49 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+            KS_SOURCE="Baru dibuat & langsung disimpan ke cache (build berikutnya tetap)"
+            NEED_SAVE="true"
           fi
+
+          cp -f "$KS_WORK" "$KS_HOME"
+          echo "source=$KS_SOURCE" >> "$GITHUB_OUTPUT"
+          echo "need_save=$NEED_SAVE" >> "$GITHUB_OUTPUT"
+          echo "Keystore source: $KS_SOURCE (cache-hit=$CACHE_HIT)"
+
+      - name: Save Android debug keystore immediately to cache
+        if: steps.ks_prep.outputs.need_save == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .kurastream-keystore
+          key: kurastream-android-debug-keystore-v2
+
+      - name: Point Gradle debug signingConfig explicitly to prepared keystore
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "android-shell/android/app/build.gradle";
+            if (!fs.existsSync(p)) process.exit(0);
+            let txt = fs.readFileSync(p, "utf8");
+            const ksExpr = "new File(System.getProperty(\"user.home\"), \".android/debug.keystore\")";
+            if (!txt.includes("signingConfigs") && txt.includes("buildTypes {")) {
+              const block = [
+                "    signingConfigs {",
+                "        debug {",
+                `            storeFile ${ksExpr}`,
+                "            storePassword \"android\"",
+                "            keyAlias \"androiddebugkey\"",
+                "            keyPassword \"android\"",
+                "        }",
+                "    }",
+                "    buildTypes {"
+              ].join("\n");
+              txt = txt.replace(/    buildTypes \{/, block);
+              fs.writeFileSync(p, txt);
+              console.log("signingConfigs.debug ditambahkan ke app/build.gradle");
+            } else {
+              console.log("signingConfigs sudah ada atau buildTypes tidak ditemukan.");
+            }
+          '
 
       - name: Cache Gradle dependencies (faster builds)
         uses: actions/cache@v4
@@ -345,11 +404,13 @@ jobs:
 
       - name: Build Debug APK & verify SHA-1 / Web Client ID match google-services.json
         working-directory: android-shell/android
+        env:
+          KS_SOURCE: ${{ steps.ks_prep.outputs.source }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           chmod +x gradlew
-          KEY_SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | awk -F'SHA1: ' '/SHA1:/{print $2}' | xargs)
-          KEY_SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | awk -F'SHA256: ' '/SHA256:/{print $2}' | xargs)
+          KEY_SHA1=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | awk -F'SHA1: ' '/SHA1:/{print $2}' | xargs)
+          KEY_SHA256=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | awk -F'SHA256: ' '/SHA256:/{print $2}' | xargs)
           echo "DEBUG KEYSTORE SHA-1: $KEY_SHA1"
           ./gradlew assembleDebug --no-daemon
 
@@ -374,7 +435,9 @@ jobs:
             echo "### KuraStream Android APK — Info Google Sign-In"
             echo ""
             echo "- **Package Name:** \`app.kurastream.mobile\`"
-            echo "- **SHA-1 Asli dari APK (tetap di semua build):** \`$FINAL_SHA1\`"
+            echo "- **Sumber Keystore:** ${KS_SOURCE:-tidak diketahui}"
+            echo "- **SHA-1 Keystore:** \`$KEY_SHA1\`"
+            echo "- **SHA-1 Asli dari APK:** \`$FINAL_SHA1\`"
             echo "- **SHA-256 Asli dari APK:** \`$FINAL_SHA256\`"
             echo "- **Firebase Project:** \`gen-lang-client-0097380522\`"
             echo "- **GitHub Secret:** \`GOOGLE_SERVICES_JSON\` (isi file \`google-services.json\` dari Firebase Console)"
