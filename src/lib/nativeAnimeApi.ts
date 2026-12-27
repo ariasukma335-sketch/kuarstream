@@ -2,6 +2,7 @@ import type {
   AnimeDetail,
   CatalogAnimeItem,
   CatalogSection,
+  DownloadFormatGroup,
   EpisodeDetail,
   EpisodeSummary,
   HomeAnimeItem,
@@ -107,6 +108,17 @@ function decodeHtmlEntities(input: string): string {
     .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function unescapeHtml(input: string): string {
+  return input
+    .replace(/&#038;/g, '&')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)));
 }
 
 function extractSlugFromHref(href: string): string {
@@ -661,11 +673,326 @@ function parseIframeServersFromHtml(html: string): StreamServer[] {
   return servers;
 }
 
-async function fetchSamehadakuEpisodeNative(rawEpSlug: string): Promise<EpisodeDetail> {
-  const html = await nativeFetchText(
-    `${SAMEHADAKU_ORIGIN}/${encodeURIComponent(rawEpSlug)}/`,
-    SAMEHADAKU_ORIGIN,
+function parseOploverzDownloadsFromHtml(html: string): DownloadFormatGroup[] {
+  const parts = html.split(/<div[^>]*class="[^"]*soraddlx[^"]*"[^>]*>/i).slice(1);
+  const groups: DownloadFormatGroup[] = [];
+  for (const raw of parts) {
+    const endIdx = raw.search(/<div[^>]*class="[^"]*(?:bixbox|mctnx|comment|single-info|socialts)/i);
+    const blk = endIdx >= 0 ? raw.slice(0, endIdx) : raw;
+    const fmt = (blk.match(/<h3[^>]*>([^<]+)<\/h3>/i) || [])[1] || 'MP4';
+    const qualityList: DownloadFormatGroup['qualityList'] = [];
+    for (const r of blk.matchAll(/<div[^>]*class="[^"]*soraurlx[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)) {
+      const q = (r[1].match(/<strong[^>]*>([^<]+)<\/strong>/i) || [])[1] || 'HD';
+      const urlList: Array<{title: string; url: string}> = [];
+      const seen = new Set<string>();
+      for (const a of r[1].matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+        const href = decodeHtmlEntities(a[1]).trim();
+        const label = decodeHtmlEntities(a[2]).trim() || 'Mirror';
+        if (!href || seen.has(href)) continue;
+        seen.add(href);
+        urlList.push({title: label, url: href});
+      }
+      if (urlList.length > 0) qualityList.push({title: decodeHtmlEntities(q), urlList});
+    }
+    if (qualityList.length > 0) {
+      groups.push({title: decodeHtmlEntities(fmt).toUpperCase(), qualityList});
+    }
+  }
+  return groups;
+}
+
+function parseSamehadakuDownloadsFromHtml(html: string): DownloadFormatGroup[] {
+  const start = html.search(/<div[^>]*class="[^"]*download-eps[^"]*"/i);
+  if (start < 0) return [];
+  const tail = html.slice(start);
+  const stopIdx = tail.search(
+    /<div[^>]*class="[^"]*(?:comment|bixbox|social|naveps|related|single-info)/i,
   );
+  const region = stopIdx > 0 ? tail.slice(0, stopIdx) : tail.slice(0, 20000);
+  const subParts = region.split(/<p[^>]*>\s*<b[^>]*>/i).slice(1);
+  const groups: DownloadFormatGroup[] = [];
+  for (const sp of subParts) {
+    const fmt = (sp.match(/^([^<]+)<\/b>/i) || [])[1] || 'MP4';
+    const ulMatch = sp.match(/<ul[^>]*>([\s\S]*?)<\/ul>/i);
+    const body = ulMatch ? ulMatch[1] : '';
+    const qualityList: DownloadFormatGroup['qualityList'] = [];
+    for (const li of body.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)) {
+      const q = (li[1].match(/<strong[^>]*>([^<]+)<\/strong>/i) || [])[1] || 'HD';
+      const urlList: Array<{title: string; url: string}> = [];
+      const seen = new Set<string>();
+      for (const a of li[1].matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+        const href = decodeHtmlEntities(a[1]).trim();
+        const label = decodeHtmlEntities(a[2]).trim() || 'Mirror';
+        if (!href || seen.has(href)) continue;
+        seen.add(href);
+        urlList.push({title: label, url: href});
+      }
+      if (urlList.length > 0) qualityList.push({title: decodeHtmlEntities(q), urlList});
+    }
+    if (qualityList.length > 0) {
+      groups.push({title: decodeHtmlEntities(fmt).toUpperCase(), qualityList});
+    }
+  }
+  return groups;
+}
+
+function mergeDownloadGroups(
+  primary: DownloadFormatGroup[],
+  secondary: DownloadFormatGroup[],
+): DownloadFormatGroup[] {
+  const map = new Map<string, Map<string, Array<{title: string; url: string}>>>();
+  const seenUrl = new Set<string>();
+  for (const grp of [...primary, ...secondary]) {
+    const fmtKey = (grp.title || 'MP4').toUpperCase();
+    if (!map.has(fmtKey)) map.set(fmtKey, new Map());
+    const qMap = map.get(fmtKey)!;
+    for (const q of grp.qualityList || []) {
+      const qKey = q.title || 'HD';
+      if (!qMap.has(qKey)) qMap.set(qKey, []);
+      const list = qMap.get(qKey)!;
+      for (const u of q.urlList || []) {
+        if (!u.url || seenUrl.has(u.url)) continue;
+        seenUrl.add(u.url);
+        list.push(u);
+      }
+    }
+  }
+  const out: DownloadFormatGroup[] = [];
+  for (const [title, qMap] of map.entries()) {
+    const qualityList = [...qMap.entries()]
+      .filter(([, urlList]) => urlList.length > 0)
+      .map(([qTitle, urlList]) => ({title: qTitle, urlList}));
+    if (qualityList.length > 0) out.push({title, qualityList});
+  }
+  return out;
+}
+
+function prioritizeNativeServers(servers: StreamServer[]): StreamServer[] {
+  const score = (s: StreamServer): number => {
+    const u = (s.url || '').toLowerCase();
+    const l = (s.label || '').toLowerCase();
+    if (s.type === 'mp4') return 1;
+    if (s.type === 'hls') return 2;
+    if (u.includes('filedon.co')) return 3;
+    if (u.includes('ryderjet.com') || l.includes('vidhide')) return 4;
+    if (u.includes('mega.nz')) return 5;
+    if (u.includes('wibufile')) return 6;
+    if (u.includes('blogger.com')) return 8;
+    return 7;
+  };
+  return [...servers].sort((a, b) => score(a) - score(b));
+}
+
+async function extractSamehadakuServersAndDownloadsNative(
+  html: string,
+  refererUrl: string,
+  idPrefix = 'sh',
+): Promise<{servers: StreamServer[]; downloads: DownloadFormatGroup[]}> {
+  const servers: StreamServer[] = [];
+  const seen = new Set<string>();
+  const opts = Array.from(
+    html.matchAll(/class="east_player_option[^"]*"([\s\S]*?)<span>([^<]+)<\/span>/gi),
+  );
+
+  for (let i = 0; i < opts.length; i++) {
+    const attrs = opts[i][1];
+    const rawLabel = decodeHtmlEntities(opts[i][2]) || `Server ${i + 1}`;
+    const embedRaw = (attrs.match(/data-embed="([^"]*)"/i) || [])[1] || '';
+    const dataUrl = (attrs.match(/data-url="([^"]*)"/i) || [])[1] || '';
+    const embedHtml = unescapeHtml(embedRaw);
+
+    // Handle [vidlion id=XXXX] shortcodes used by Samehadaku for Vidhide
+    const vidlionMatch = embedHtml.match(/\[vidlion\s+id=([a-zA-Z0-9_-]+)\]/i);
+    if (vidlionMatch) {
+      const vidUrl = `https://ryderjet.com/v/${vidlionMatch[1]}`;
+      if (!seen.has(vidUrl)) {
+        seen.add(vidUrl);
+        servers.push({
+          id: `${idPrefix}-vidhide-${i}`,
+          label: rawLabel.replace(/Vidhide/i, 'Vidhide HD'),
+          quality: rawLabel.includes('1080') ? '1080p' : rawLabel.includes('720') ? '720p' : 'HD',
+          url: vidUrl,
+          type: 'iframe',
+        });
+      }
+      continue;
+    }
+
+    let src = (embedHtml.match(/src="([^"]+)"/i) || [])[1]?.trim() || dataUrl.trim();
+    if (!src) {
+      const post = (attrs.match(/data-post="(\d+)"/i) || [])[1] || '';
+      const nume = (attrs.match(/data-nume="([^"]+)"/i) || [])[1] || '';
+      const type = (attrs.match(/data-type="([^"]+)"/i) || [])[1] || '';
+      if (post && nume && type && i < 6) {
+        try {
+          const ajaxHtml = await nativeFetchText(
+            `${SAMEHADAKU_ORIGIN}/wp-admin/admin-ajax.php`,
+            refererUrl,
+            {
+              method: 'POST',
+              contentType: 'application/x-www-form-urlencoded; charset=UTF-8',
+              data: `action=player_ajax&post=${encodeURIComponent(post)}&nume=${encodeURIComponent(nume)}&type=${encodeURIComponent(type)}`,
+            },
+          );
+          src = (ajaxHtml.match(/src="([^"]+)"/i) || [])[1]?.trim() || '';
+        } catch {
+          // ignore failing ajax mirror
+        }
+      }
+    }
+
+    if (!src) continue;
+    if (src.startsWith('//')) src = `https:${src}`;
+    if (seen.has(src)) continue;
+    if (src.includes('sametv.online') || src.includes('pixeldrain.com/u/')) continue;
+    if (src.includes('s0.wibufile.com/') && !/\.(mp4|mkv|webm|m3u8)(\?|$)/i.test(src)) continue;
+    seen.add(src);
+
+    if (/\.(mp4|m4v)(\?|$)/i.test(src)) {
+      servers.push({
+        id: `${idPrefix}-mp4-${i}`,
+        label: `${rawLabel} (MP4)`,
+        quality: rawLabel.includes('1080') ? '1080p' : rawLabel.includes('720') ? '720p' : 'HD',
+        url: src,
+        type: 'mp4',
+      });
+    } else {
+      servers.push({
+        id: `${idPrefix}-srv-${i}`,
+        label: rawLabel.replace(/^Pucuk/i, 'Filedon').replace(/^Premium/i, 'Wibufile'),
+        quality: rawLabel.includes('1080') ? '1080p' : rawLabel.includes('720') ? '720p' : 'HD',
+        url: src,
+        type: 'iframe',
+      });
+    }
+  }
+
+  // Pull up to 2 Filedon view -> embed links from download section
+  const filedonMatches = Array.from(
+    html.matchAll(/href="(https?:\/\/filedon\.co\/view\/([a-zA-Z0-9]+))"/gi),
+  );
+  let addedFiledon = 0;
+  for (let i = 0; i < filedonMatches.length && addedFiledon < 2; i++) {
+    const embedUrl = `https://filedon.co/embed/${filedonMatches[i][2]}`;
+    if (seen.has(embedUrl)) continue;
+    seen.add(embedUrl);
+    addedFiledon++;
+    servers.push({
+      id: `${idPrefix}-filedon-${i}`,
+      label: 'Filedon HD',
+      quality: 'HD',
+      url: embedUrl,
+      type: 'iframe',
+    });
+  }
+
+  // Pull up to 2 Mega file -> embed links from download section
+  const megaMatches = Array.from(
+    html.matchAll(/href="(https?:\/\/mega\.nz\/file\/([^"#\s<>]+#[^"\s<>]+))"/gi),
+  );
+  for (let i = 0; i < Math.min(2, megaMatches.length); i++) {
+    const embedUrl = `https://mega.nz/embed/${megaMatches[i][2]}`;
+    if (seen.has(embedUrl)) continue;
+    seen.add(embedUrl);
+    servers.push({
+      id: `${idPrefix}-mega-${i}`,
+      label: 'Mega HD',
+      quality: 'HD',
+      url: embedUrl,
+      type: 'iframe',
+    });
+  }
+
+  // Also grab any standard iframe/select mirrors if east_player_option yielded nothing
+  if (servers.length === 0) {
+    for (const s of parseIframeServersFromHtml(html)) {
+      if (!seen.has(s.url) && !s.url.includes('sametv.online')) {
+        seen.add(s.url);
+        servers.push(s);
+      }
+    }
+  }
+
+  return {servers, downloads: parseSamehadakuDownloadsFromHtml(html)};
+}
+
+function normalizeMatchTokens(input: string): string[] {
+  return input
+    .toLowerCase()
+    .replace(/subtitle indonesia.*$/i, '')
+    .replace(/episode\s*\d+.*$/i, '')
+    .replace(/season\s*(\d+)/gi, 's$1')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && t !== 'the' && t !== 'no' && t !== 'sub' && t !== 'indo');
+}
+
+async function fetchSamehadakuCrossFallbackNative(
+  seriesName: string,
+  episodeNumber: string,
+): Promise<{servers: StreamServer[]; downloads: DownloadFormatGroup[]}> {
+  const cleanTitle = seriesName
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s+Subtitle Indonesia.*$/i, '')
+    .replace(/\s*-?\s*END\s*$/i, '')
+    .trim();
+  const epClean = episodeNumber.replace(/^0+/, '') || '1';
+  if (!cleanTitle) return {servers: [], downloads: []};
+
+  try {
+    const searchHtml = await nativeFetchText(
+      `${SAMEHADAKU_ORIGIN}/?s=${encodeURIComponent(cleanTitle)}`,
+      SAMEHADAKU_ORIGIN,
+    );
+    const animeMatches = Array.from(
+      searchHtml.matchAll(/href="(https?:\/\/[^"]*samehadaku\.[^/"]+\/anime\/([^"/]+)\/?)"[^>]*>([\s\S]*?)<\/a>/gi),
+    );
+    const wantedTokens = normalizeMatchTokens(cleanTitle);
+    let bestSlug = '';
+    let bestScore = 0;
+    const seenSlugs = new Set<string>();
+
+    for (const m of animeMatches) {
+      const slug = m[2].trim();
+      if (!slug || seenSlugs.has(slug)) continue;
+      seenSlugs.add(slug);
+      const hay = normalizeMatchTokens(`${slug.replace(/-/g, ' ')} ${decodeHtmlEntities(m[3])}`);
+      const haySet = new Set(hay);
+      let hit = 0;
+      for (const t of wantedTokens) {
+        if (haySet.has(t)) hit++;
+      }
+      const score = wantedTokens.length > 0 ? hit / wantedTokens.length : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        bestSlug = slug;
+      }
+    }
+
+    if (!bestSlug || bestScore < 0.45) return {servers: [], downloads: []};
+
+    const detailHtml = await nativeFetchText(
+      `${SAMEHADAKU_ORIGIN}/anime/${encodeURIComponent(bestSlug)}/`,
+      SAMEHADAKU_ORIGIN,
+    );
+    const epRegex = new RegExp(
+      `href="(https?:\\/\\/[^"]*samehadaku\\.[^/"]+\\/([^"/]*episode-0*${epClean}(?:-[^"/]*)?)\\/?)"`,
+      'i',
+    );
+    const epMatch = detailHtml.match(epRegex);
+    if (!epMatch) return {servers: [], downloads: []};
+
+    const epUrl = epMatch[1];
+    const epHtml = await nativeFetchText(epUrl, `${SAMEHADAKU_ORIGIN}/anime/${encodeURIComponent(bestSlug)}/`);
+    return await extractSamehadakuServersAndDownloadsNative(epHtml, epUrl, 'shx');
+  } catch {
+    return {servers: [], downloads: []};
+  }
+}
+
+async function fetchSamehadakuEpisodeNative(rawEpSlug: string): Promise<EpisodeDetail> {
+  const epUrl = `${SAMEHADAKU_ORIGIN}/${encodeURIComponent(rawEpSlug)}/`;
+  const html = await nativeFetchText(epUrl, SAMEHADAKU_ORIGIN);
   const titleMatch = html.match(/<h1[^>]*class="entry-title"[^>]*>([\s\S]*?)<\/h1>/i);
   const title = titleMatch ? decodeHtmlEntities(titleMatch[1]) : rawEpSlug.replace(/-/g, ' ');
   const epNum = (title.match(/Episode\s+0*(\d+)/i) || rawEpSlug.match(/episode-0*(\d+)/i) || [])[1] || '1';
@@ -674,49 +1001,12 @@ async function fetchSamehadakuEpisodeNative(rawEpSlug: string): Promise<EpisodeD
     ? `sh--${seriesHrefMatch[2].trim()}`
     : `sh--${deriveAnimeSlugFromEpisodeSlug(rawEpSlug)}`;
 
-  const servers: StreamServer[] = [];
-  const seen = new Set<string>();
-  const opts = Array.from(
-    html.matchAll(/<div[^>]*class="east_player_option"[^>]*data-post="(\d+)"[^>]*data-nume="([^"]+)"[^>]*data-type="([^"]+)"[^>]*>([\s\S]*?)<\/div>/gi),
+  const {servers: rawServers, downloads} = await extractSamehadakuServersAndDownloadsNative(
+    html,
+    epUrl,
+    'sh',
   );
-
-  for (let i = 0; i < Math.min(opts.length, 6); i++) {
-    const post = opts[i][1];
-    const nume = opts[i][2];
-    const type = opts[i][3];
-    const label = decodeHtmlEntities(opts[i][4]) || `Server ${i + 1}`;
-    try {
-      const ajaxHtml = await nativeFetchText(
-        `${SAMEHADAKU_ORIGIN}/wp-admin/admin-ajax.php`,
-        `${SAMEHADAKU_ORIGIN}/${encodeURIComponent(rawEpSlug)}/`,
-        {
-          method: 'POST',
-          contentType: 'application/x-www-form-urlencoded; charset=UTF-8',
-          data: `action=player_ajax&post=${encodeURIComponent(post)}&nume=${encodeURIComponent(nume)}&type=${encodeURIComponent(type)}`,
-        },
-      );
-      const srcMatch = ajaxHtml.match(/src="([^"]+)"/i);
-      const src = srcMatch ? srcMatch[1].trim() : '';
-      if (!src || seen.has(src)) continue;
-      seen.add(src);
-      servers.push({
-        id: `sh-srv-${i}`,
-        label,
-        quality: 'HD',
-        url: src.startsWith('//') ? `https:${src}` : src,
-        type: 'iframe',
-      });
-    } catch {
-      // skip failing server
-    }
-  }
-
-  for (const s of parseIframeServersFromHtml(html)) {
-    if (!seen.has(s.url)) {
-      seen.add(s.url);
-      servers.push(s);
-    }
-  }
+  const servers = prioritizeNativeServers(rawServers);
 
   if (servers.length === 0) {
     throw new Error('Server streaming episode belum tersedia.');
@@ -733,7 +1023,7 @@ async function fetchSamehadakuEpisodeNative(rawEpSlug: string): Promise<EpisodeD
     hasPrevEpisode: false,
     hasNextEpisode: false,
     servers,
-    download: [],
+    download: downloads,
   };
 }
 
@@ -743,14 +1033,24 @@ export async function nativeFetchEpisodeDetail(episodeSlug: string): Promise<Epi
     return fetchSamehadakuEpisodeNative(clean.slice(4));
   }
 
-  const html = await nativeFetchText(
-    `${OPLOVERZ_ORIGIN}/${encodeURIComponent(clean)}/`,
-    OPLOVERZ_ORIGIN,
-  );
-  const servers = parseIframeServersFromHtml(html);
+  let html = '';
+  let opServers: StreamServer[] = [];
+  let opDownloads: DownloadFormatGroup[] = [];
+  try {
+    html = await nativeFetchText(
+      `${OPLOVERZ_ORIGIN}/${encodeURIComponent(clean)}/`,
+      OPLOVERZ_ORIGIN,
+    );
+    opServers = parseIframeServersFromHtml(html);
+    opDownloads = parseOploverzDownloadsFromHtml(html);
+  } catch {
+    html = '';
+  }
+
   const titleMatch = html.match(/<h1[^>]*class="entry-title"[^>]*>([^<]+)<\/h1>/i);
   const title = titleMatch ? decodeHtmlEntities(titleMatch[1]) : clean.replace(/-/g, ' ');
   const epNum = (title.match(/Episode\s+0*(\d+)/i) || clean.match(/episode-0*(\d+)/i) || [])[1] || '1';
+  const seriesName = cleanSeriesName(title);
   const seriesHrefMatch =
     html.match(/<div class="detpost"[\s\S]*?<a[^>]+href="(https?:\/\/[^"]+\/anime\/([^"/]+)\/?)"/i) ||
     html.match(/href="(https?:\/\/[^"]+\/anime\/(?!list-mode\/?)([^"/]+)\/?)"/i);
@@ -762,6 +1062,18 @@ export async function nativeFetchEpisodeDetail(episodeSlug: string): Promise<Epi
   const prevEpisodeSlug = prevMatch ? extractSlugFromHref(prevMatch[1]) : '';
   const nextEpisodeSlug = nextMatch ? extractSlugFromHref(nextMatch[1]) : '';
 
+  // Cross-fetch Samehadaku servers & download links so APK gets full mirror list (not just 1 Blogger iframe)
+  const shCross = await fetchSamehadakuCrossFallbackNative(seriesName, epNum);
+  const seen = new Set<string>();
+  const combined: StreamServer[] = [];
+  for (const s of [...shCross.servers, ...opServers]) {
+    if (!s.url || seen.has(s.url)) continue;
+    seen.add(s.url);
+    combined.push(s);
+  }
+  const servers = prioritizeNativeServers(combined);
+  const downloads = mergeDownloadGroups(shCross.downloads, opDownloads);
+
   if (servers.length === 0) {
     throw new Error('Server streaming episode belum tersedia.');
   }
@@ -770,7 +1082,7 @@ export async function nativeFetchEpisodeDetail(episodeSlug: string): Promise<Epi
     title,
     episodeNumber: epNum,
     episodeSlug: clean,
-    seriesName: cleanSeriesName(title),
+    seriesName,
     seriesSlug,
     streamingUrl: servers[0].url,
     releasedOn: 'Sub Indo',
@@ -779,6 +1091,6 @@ export async function nativeFetchEpisodeDetail(episodeSlug: string): Promise<Epi
     hasNextEpisode: Boolean(nextEpisodeSlug),
     nextEpisodeSlug,
     servers,
-    download: [],
+    download: downloads,
   };
 }

@@ -652,6 +652,77 @@ function mergeEpisodesDescending(
     .map(([, ep]) => ep);
 }
 
+interface ParsedDownloadGroup {
+  title: string;
+  qualityList: Array<{
+    title: string;
+    urlList: Array<{title: string; url: string}>;
+  }>;
+}
+
+function parseOploverzDownloadsFromHtml(html: string): ParsedDownloadGroup[] {
+  const parts = html.split(/<div[^>]*class="[^"]*soraddlx[^"]*"[^>]*>/i).slice(1);
+  const groups: ParsedDownloadGroup[] = [];
+  for (const raw of parts) {
+    const endIdx = raw.search(/<div[^>]*class="[^"]*(?:bixbox|mctnx|comment|single-info|socialts)/i);
+    const blk = endIdx >= 0 ? raw.slice(0, endIdx) : raw;
+    const fmt = (blk.match(/<h3[^>]*>([^<]+)<\/h3>/i) || [])[1] || 'MP4';
+    const qualityList: ParsedDownloadGroup['qualityList'] = [];
+    for (const r of blk.matchAll(/<div[^>]*class="[^"]*soraurlx[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)) {
+      const q = (r[1].match(/<strong[^>]*>([^<]+)<\/strong>/i) || [])[1] || 'HD';
+      const urlList: Array<{title: string; url: string}> = [];
+      const seen = new Set<string>();
+      for (const a of r[1].matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+        const href = decodeHtmlEntities(a[1]).trim();
+        const label = decodeHtmlEntities(a[2]).trim() || 'Mirror';
+        if (!href || seen.has(href)) continue;
+        seen.add(href);
+        urlList.push({title: label, url: href});
+      }
+      if (urlList.length > 0) qualityList.push({title: decodeHtmlEntities(q), urlList});
+    }
+    if (qualityList.length > 0) {
+      groups.push({title: decodeHtmlEntities(fmt).toUpperCase(), qualityList});
+    }
+  }
+  return groups;
+}
+
+function parseSamehadakuDownloadsFromHtml(html: string): ParsedDownloadGroup[] {
+  const start = html.search(/<div[^>]*class="[^"]*download-eps[^"]*"/i);
+  if (start < 0) return [];
+  const tail = html.slice(start);
+  const stopIdx = tail.search(
+    /<div[^>]*class="[^"]*(?:comment|bixbox|social|naveps|related|single-info)/i,
+  );
+  const region = stopIdx > 0 ? tail.slice(0, stopIdx) : tail.slice(0, 20000);
+  const subParts = region.split(/<p[^>]*>\s*<b[^>]*>/i).slice(1);
+  const groups: ParsedDownloadGroup[] = [];
+  for (const sp of subParts) {
+    const fmt = (sp.match(/^([^<]+)<\/b>/i) || [])[1] || 'MP4';
+    const ulMatch = sp.match(/<ul[^>]*>([\s\S]*?)<\/ul>/i);
+    const body = ulMatch ? ulMatch[1] : '';
+    const qualityList: ParsedDownloadGroup['qualityList'] = [];
+    for (const li of body.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)) {
+      const q = (li[1].match(/<strong[^>]*>([^<]+)<\/strong>/i) || [])[1] || 'HD';
+      const urlList: Array<{title: string; url: string}> = [];
+      const seen = new Set<string>();
+      for (const a of li[1].matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+        const href = decodeHtmlEntities(a[1]).trim();
+        const label = decodeHtmlEntities(a[2]).trim() || 'Mirror';
+        if (!href || seen.has(href)) continue;
+        seen.add(href);
+        urlList.push({title: label, url: href});
+      }
+      if (urlList.length > 0) qualityList.push({title: decodeHtmlEntities(q), urlList});
+    }
+    if (qualityList.length > 0) {
+      groups.push({title: decodeHtmlEntities(fmt).toUpperCase(), qualityList});
+    }
+  }
+  return groups;
+}
+
 function extractSamehadakuServersFromHtml(
   epHtml: string,
   seen: Set<string>,
@@ -909,7 +980,7 @@ async function fetchSamehadakuEpisodeBySlug(rawEpSlug: string): Promise<Record<s
       hasNextEpisode: Boolean(nextMatch),
       nextEpisodeSlug: nextMatch ? `sh--${nextMatch[2]}` : '',
       servers: finalServers,
-      download: [],
+      download: parseSamehadakuDownloadsFromHtml(html),
     };
     setCached(cacheKey, payload, 15 * 60 * 1000);
     return payload;
@@ -2420,7 +2491,7 @@ async function startServer() {
         hasNextEpisode: Boolean(nextEpisodeSlug),
         nextEpisodeSlug,
         servers: finalServers,
-        download: [],
+        download: parseOploverzDownloadsFromHtml(html),
       };
     } catch {
       return null;
