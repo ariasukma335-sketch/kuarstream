@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: 'URL backend API KuraStream (biarkan default jika belum punya backend sendiri)'
+        description: 'Opsional: URL backend API sendiri (kosongkan agar APK konek langsung tanpa server)'
         required: false
-        default: 'https://wajikanime-stream.ai.studio'
+        default: ''
         type: string
 
 jobs:
@@ -41,9 +41,9 @@ jobs:
         env:
           INPUT_API_BASE_URL: ${{ inputs.api_base_url }}
         run: |
-          API_BASE="${INPUT_API_BASE_URL:-https://wajikanime-stream.ai.studio}"
+          API_BASE="${INPUT_API_BASE_URL:-}"
           API_BASE="$(echo "$API_BASE" | sed 's:/*$::')"
-          echo "Memakai API backend: $API_BASE"
+          echo "Memakai API backend: ${API_BASE:-'(mode native langsung)'}"
           npm install --legacy-peer-deps
           VITE_API_BASE_URL="$API_BASE" npm run build
 

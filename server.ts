@@ -18,7 +18,7 @@ const WAJIK_MIRRORS = [
 ];
 const OPLOVERZ_ORIGIN = 'https://oploverz.here';
 const ANIMEINDO_ORIGIN = 'https://anime-indo.lol';
-const SAMEHADAKU_ORIGIN = 'https://v1.samehadaku.si';
+const SAMEHADAKU_ORIGIN = 'https://samehadaku.casa';
 const SAMEHADAKU_LI_ORIGIN = 'https://samehadaku.li';
 
 const SEARCH_ALIASES: Record<string, string[]> = {
@@ -3309,8 +3309,8 @@ async function startServer() {
   // =========================================================================
   // MANGA / MANHWA / MANHUA API (Komiku Sub Indo + MangaDex ID/EN fallback)
   // =========================================================================
-  const KOMIKU_ORIGIN = 'https://komiku.org';
-  const KOMIKU_API_ORIGIN = 'https://api.komiku.org';
+  const KOMIKU_ORIGIN = 'https://komiku.to';
+  const KOMIKU_API_ORIGIN = 'https://komiku.to/api';
   const MANGADEX_API = 'https://api.mangadex.org';
   const MANGA_ALLOWED_IMAGE_HOSTS = new Set([
     'komiku.org',
@@ -3466,6 +3466,86 @@ async function startServer() {
     return items;
   }
 
+  function decodeSvelteDevalue(data: unknown): Record<string, unknown> {
+    if (!Array.isArray(data)) return (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    const cache = new Map<number, unknown>();
+    const hydrate = (index: unknown): unknown => {
+      if (typeof index !== 'number' || index < 0 || index >= data.length) {
+        if (index === -1) return undefined;
+        return index;
+      }
+      if (cache.has(index)) return cache.get(index);
+      const val = data[index];
+      if (val === null || typeof val !== 'object') return val;
+      if (Array.isArray(val)) {
+        if (typeof val[0] === 'string' && (val[0] === 'Date' || val[0] === 'URL')) return val[1];
+        const arr: unknown[] = [];
+        cache.set(index, arr);
+        for (const item of val) arr.push(typeof item === 'number' ? hydrate(item) : item);
+        return arr;
+      }
+      const obj: Record<string, unknown> = {};
+      cache.set(index, obj);
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        obj[k] = typeof v === 'number' ? hydrate(v) : v;
+      }
+      return obj;
+    };
+    return (hydrate(0) || {}) as Record<string, unknown>;
+  }
+
+  function extractKomikuThumb(thumb: unknown): string {
+    if (!thumb || typeof thumb !== 'object') return '';
+    const variants = (thumb as {variants?: Record<string, string>}).variants;
+    if (!variants || typeof variants !== 'object') return '';
+    const vals = Object.values(variants).filter((v): v is string => typeof v === 'string' && v.length > 0);
+    return vals[0] || '';
+  }
+
+  function mapKomikuToItem(raw: Record<string, unknown>): MangaListItemDto | null {
+    const slug = String(raw.slug || '').trim();
+    const title = String(raw.title || '').trim();
+    if (!slug || !title) return null;
+    const coverRaw = extractKomikuThumb(raw.thumbnail);
+    const typeObj = raw.type as {name?: string} | null | undefined;
+    const genres = Array.isArray(raw.genres)
+      ? (raw.genres as Array<{name?: string}>).map((g) => g?.name).filter((n): n is string => Boolean(n))
+      : [];
+    const latestObj = raw.latest_chapter as {number?: number | string; slug?: string; published_at?: string} | null | undefined;
+    const chNum = latestObj?.number;
+    const chSlug = latestObj?.slug ? `kt:${slug}:${latestObj.slug}` : undefined;
+    const rawSyn = typeof raw.synopsis === 'string' ? raw.synopsis : '';
+    return {
+      slug,
+      title,
+      cover: coverRaw ? toProxyImg(coverRaw) : '',
+      type: typeObj?.name || 'Manga',
+      genre: genres[0],
+      latestChapter: chNum !== undefined && chNum !== null ? `Ch. ${chNum}` : undefined,
+      latestChapterSlug: chSlug,
+      updatedAt: latestObj?.published_at
+        ? new Date(latestObj.published_at).toLocaleDateString('id-ID')
+        : undefined,
+      synopsis: rawSyn ? rawSyn.replace(/\s+/g, ' ').trim().slice(0, 180) : undefined,
+      source: 'komiku',
+    };
+  }
+
+  async function fetchKomikuJson<T = Record<string, unknown>>(url: string, timeoutMs = 10000): Promise<T> {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36',
+        Referer: `${KOMIKU_ORIGIN}/`,
+        Accept: 'application/json',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`Komiku HTTP ${res.status}`);
+    return res.json() as Promise<T>;
+  }
+
   async function fetchKomikuText(url: string, timeoutMs = 9000): Promise<string> {
     const res = await fetch(url, {
       headers: {
@@ -3579,23 +3659,33 @@ async function startServer() {
       return;
     }
     try {
-      const [hotHtml, latestHtml, recHtml, manhwaHtml, manhuaHtml] = await Promise.all([
-        fetchKomikuText(`${KOMIKU_API_ORIGIN}/other/hot/page/1/`).catch(() => ''),
-        fetchKomikuText(`${KOMIKU_API_ORIGIN}/manga/page/1/?orderby=modified`).catch(() => ''),
-        fetchKomikuText(`${KOMIKU_API_ORIGIN}/other/rekomendasi/page/1/`).catch(() => ''),
-        fetchKomikuText(`${KOMIKU_API_ORIGIN}/manga/page/1/?orderby=meta_value_num&tipe=manhwa`).catch(
-          () => '',
-        ),
-        fetchKomikuText(`${KOMIKU_API_ORIGIN}/manga/page/1/?orderby=meta_value_num&tipe=manhua`).catch(
-          () => '',
-        ),
+      const [hotJson, latestJson, manhwaJson, manhuaJson, mangaJson] = await Promise.all([
+        fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/comics?page=1&per_page=14&sort=popular`,
+        ).catch(() => ({items: []})),
+        fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/comics?page=1&per_page=14&sort=latest`,
+        ).catch(() => ({items: []})),
+        fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/comics?page=1&per_page=14&sort=popular&tipe=manhwa`,
+        ).catch(() => ({items: []})),
+        fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/comics?page=1&per_page=14&sort=popular&tipe=manhua`,
+        ).catch(() => ({items: []})),
+        fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/comics?page=2&per_page=14&sort=popular&tipe=manga`,
+        ).catch(() => ({items: []})),
       ]);
+      const mapList = (arr?: Array<Record<string, unknown>>) =>
+        (arr || []).map(mapKomikuToItem).filter((i): i is MangaListItemDto => Boolean(i));
+      const hot = mapList(hotJson.items);
+      const latest = mapList(latestJson.items);
       const data = {
-        hot: parseKomikuCards(hotHtml),
-        latest: parseKomikuCards(latestHtml),
-        recommended: parseKomikuCards(recHtml),
-        popularManhwa: parseKomikuCards(manhwaHtml),
-        popularManhua: parseKomikuCards(manhuaHtml),
+        hot,
+        latest,
+        recommended: mapList(mangaJson.items).length > 0 ? mapList(mangaJson.items) : hot.slice(0, 10),
+        popularManhwa: mapList(manhwaJson.items),
+        popularManhua: mapList(manhuaJson.items),
       };
       if (data.hot.length > 0 || data.latest.length > 0) {
         setCached(cacheKey, data, 5 * 60 * 1000);
@@ -3614,19 +3704,22 @@ async function startServer() {
     const page = Math.max(1, Math.min(200, Number(req.query.page || 1) || 1));
     const typeParam =
       rawType === 'manga' || rawType === 'manhwa' || rawType === 'manhua' ? `&tipe=${rawType}` : '';
-    const orderParam = rawSort === 'latest' ? 'modified' : 'meta_value_num';
+    const sortParam = rawSort === 'latest' ? 'latest' : 'popular';
     const cacheKey = `manga:list:${rawType}:${rawSort}:${page}`;
     const cached = getCached<MangaListItemDto[]>(cacheKey);
     if (cached) {
-      res.json({data: cached, page, hasMore: cached.length >= 8});
+      res.json({data: cached, page, hasMore: cached.length >= 12});
       return;
     }
     try {
-      const url = `${KOMIKU_API_ORIGIN}/manga/page/${page}/?orderby=${orderParam}${typeParam}`;
-      const html = await fetchKomikuText(url);
-      const items = parseKomikuCards(html);
+      const json = await fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+        `${KOMIKU_API_ORIGIN}/comics?page=${page}&per_page=18&sort=${sortParam}${typeParam}`,
+      );
+      const items = (json.items || [])
+        .map(mapKomikuToItem)
+        .filter((i): i is MangaListItemDto => Boolean(i));
       setCached(cacheKey, items, 5 * 60 * 1000);
-      res.json({data: items, page, hasMore: items.length >= 8});
+      res.json({data: items, page, hasMore: items.length >= 12});
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Gagal memuat daftar manga',
@@ -3646,14 +3739,18 @@ async function startServer() {
     const cacheKey = `manga:genre:${genre}:${page}`;
     const cached = getCached<MangaListItemDto[]>(cacheKey);
     if (cached) {
-      res.json({data: cached, page, hasMore: cached.length >= 8});
+      res.json({data: cached, page, hasMore: cached.length >= 12});
       return;
     }
     try {
-      const html = await fetchKomikuText(`${KOMIKU_API_ORIGIN}/genre/${genre}/page/${page}/`);
-      const items = parseKomikuCards(html);
+      const json = await fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+        `${KOMIKU_API_ORIGIN}/comics?page=${page}&per_page=18&genre=${encodeURIComponent(genre)}`,
+      );
+      const items = (json.items || [])
+        .map(mapKomikuToItem)
+        .filter((i): i is MangaListItemDto => Boolean(i));
       setCached(cacheKey, items, 5 * 60 * 1000);
-      res.json({data: items, page, hasMore: items.length >= 8});
+      res.json({data: items, page, hasMore: items.length >= 12});
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Gagal memuat genre manga',
@@ -3674,14 +3771,15 @@ async function startServer() {
       return;
     }
     try {
-      const [komikuHtml, mdItems] = await Promise.all([
-        fetchKomikuText(`${KOMIKU_API_ORIGIN}/?post_type=manga&s=${encodeURIComponent(q)}`).catch(
-          () => '',
-        ),
+      const [komikuJson, mdItems] = await Promise.all([
+        fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/search?q=${encodeURIComponent(q)}`,
+        ).catch(() => ({items: []})),
         searchMangaDex(q, 14),
       ]);
-      const komikuItems = parseKomikuCards(komikuHtml);
-      // Merge unique titles (prioritize Sub Indo Komiku results first)
+      const komikuItems = (komikuJson.items || [])
+        .map(mapKomikuToItem)
+        .filter((i): i is MangaListItemDto => Boolean(i));
       const seenKeys = new Set(komikuItems.map((i) => canonicalTitleKey(i.title)));
       const merged = [...komikuItems];
       for (const m of mdItems) {
@@ -3829,70 +3927,90 @@ async function startServer() {
       return;
     }
 
-    // Komiku Sub Indo detail handler
-    const cleanSlug = rawSlug.replace(/[^a-z0-9-]/gi, '');
-    try {
-      const html = await fetchKomikuText(`${KOMIKU_ORIGIN}/manga/${cleanSlug}/`, 12000);
-      const getTableValue = (label: string) => {
-        const re = new RegExp(`<td>\\s*${label}\\s*:?\\s*<\\/td>\\s*<td[^>]*>([\\s\\S]*?)<\\/td>`, 'i');
-        const m = html.match(re);
-        return m ? stripHtmlTags(m[1]) : undefined;
-      };
-      const coverMatch = html.match(/<div class="ims">[\s\S]*?<img[^>]+src="([^"]+)"/i);
-      const titleMatch = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-      const descMatch = html.match(/<p[^>]*class="desc"[^>]*>([\s\S]*?)<\/p>/i);
-      const genres = [
-        ...html.matchAll(/<li class="genre"><a[^>]*href="\/genre\/([^"/]+)\/"[^>]*><span>([^<]+)<\/span>/gi),
-      ].map((m) => stripHtmlTags(m[2]));
-      const uniqueGenres = [...new Set(genres)];
-
-      const tbodyIdx = html.indexOf('id="daftarChapter"');
-      const chapterHtml = tbodyIdx >= 0 ? html.slice(tbodyIdx) : html;
-      const chapterEnd = chapterHtml.indexOf('</tbody>');
-      const scopedRows = chapterEnd > 0 ? chapterHtml.slice(0, chapterEnd) : chapterHtml;
-      const rowMatches = [
-        ...scopedRows.matchAll(
-          /<tr[^>]*>[\s\S]*?<td class="judulseries">[\s\S]*?<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<td class="tanggalseries">([\s\S]*?)<\/td>/gi,
-        ),
-      ];
-      const chapters: Array<{slug: string; title: string; chapter: string; date: string; lang: string}> = [];
-      const seenCh = new Set<string>();
-      for (const rm of rowMatches) {
-        const chSlug = extractSlugFromKomikuUrl(rm[1]);
-        if (!chSlug || seenCh.has(chSlug)) continue;
-        seenCh.add(chSlug);
-        const chTitle = stripHtmlTags(rm[2]);
-        const numMatch = chTitle.match(/chapter\s*([\d.]+)/i) || chSlug.match(/chapter-([\d.-]+)/i);
-        chapters.push({
-          slug: chSlug,
-          title: chTitle || `Chapter ${numMatch ? numMatch[1].replace(/-/g, '.') : ''}`,
-          chapter: numMatch ? numMatch[1].replace(/-/g, '.') : chTitle,
-          date: stripHtmlTags(rm[3]),
-          lang: 'ID',
+    // Komiku.to JSON API detail handler (with slug alias search fallback for old bookmarks)
+    const resolveAndLoadKomiku = async (targetSlug: string) => {
+      const [meta, chJson] = await Promise.all([
+        fetchKomikuJson<{comic?: Record<string, unknown>}>(`${KOMIKU_API_ORIGIN}/comics/${targetSlug}`),
+        fetchKomikuJson<{chapters?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/comics/${targetSlug}/chapters`,
+        ).catch(() => ({chapters: []})),
+      ]);
+      const comic = meta.comic;
+      if (!comic) throw new Error('Manga tidak ditemukan');
+      const resolvedSlug = String(comic.slug || targetSlug);
+      const rawChs = Array.isArray(chJson.chapters) ? chJson.chapters : [];
+      const chapters = rawChs
+        .map((c) => {
+          const cSlug = String(c.slug || '').trim();
+          if (!cSlug) return null;
+          const num = c.number !== undefined && c.number !== null ? String(c.number) : cSlug;
+          const pub = typeof c.published_at === 'string' ? c.published_at : '';
+          return {
+            slug: `kt:${resolvedSlug}:${cSlug}`,
+            title: `Chapter ${num}`,
+            chapter: num,
+            date: pub ? new Date(pub).toLocaleDateString('id-ID') : '',
+            lang: 'ID',
+          };
+        })
+        .filter((c): c is {slug: string; title: string; chapter: string; date: string; lang: string} => Boolean(c))
+        .sort((a, b) => {
+          const na = Number.parseFloat(a.chapter);
+          const nb = Number.parseFloat(b.chapter);
+          if (Number.isFinite(na) && Number.isFinite(nb)) return nb - na;
+          return b.chapter.localeCompare(a.chapter);
         });
-      }
-
-      const data = {
-        slug: cleanSlug,
-        title:
-          getTableValue('Judul') ||
-          (titleMatch ? stripHtmlTags(titleMatch[1]).replace(/^Komik\s+/i, '') : cleanSlug),
-        altTitle: getTableValue('Judul Alternatif'),
-        cover: coverMatch ? toProxyImg(coverMatch[1]) : '',
-        type: getTableValue('Tipe') || 'Manga',
-        status: getTableValue('Status') || 'Ongoing',
-        author: getTableValue('Pengarang') || getTableValue('Author'),
-        genres: uniqueGenres,
-        synopsis: descMatch ? stripHtmlTags(descMatch[1]) : 'Belum ada sinopsis.',
+      const coverRaw = extractKomikuThumb(comic.thumbnail);
+      const typeObj = comic.type as {name?: string} | null | undefined;
+      const statusObj = comic.status as {name?: string} | null | undefined;
+      const creatorObj = comic.creator as {name?: string} | null | undefined;
+      const altTitles = Array.isArray(comic.alt_titles) ? (comic.alt_titles as string[]) : [];
+      const genres = Array.isArray(comic.genres)
+        ? (comic.genres as Array<{name?: string}>).map((g) => g?.name).filter((n): n is string => Boolean(n))
+        : [];
+      const summaryObj = comic.summary as {overview?: string} | null | undefined;
+      return {
+        slug: resolvedSlug,
+        title: String(comic.title || resolvedSlug),
+        altTitle: altTitles[0],
+        cover: coverRaw ? toProxyImg(coverRaw) : '',
+        type: typeObj?.name || 'Manga',
+        status: statusObj?.name || 'Ongoing',
+        author: creatorObj?.name,
+        genres,
+        synopsis:
+          (typeof comic.synopsis === 'string' && comic.synopsis.trim()) ||
+          summaryObj?.overview ||
+          'Belum ada sinopsis.',
         chapters,
         source: 'komiku',
       };
+    };
+
+    const cleanSlug = rawSlug.replace(/[^a-z0-9-]/gi, '');
+    try {
+      const data = await resolveAndLoadKomiku(cleanSlug);
       setCached(cacheKey, data, 10 * 60 * 1000);
       res.json({data});
-    } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Gagal memuat detail manga',
-      });
+    } catch {
+      try {
+        const searchQ = cleanSlug.replace(/-id$/i, '').replace(/-/g, ' ').trim();
+        const sr = await fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+          `${KOMIKU_API_ORIGIN}/search?q=${encodeURIComponent(searchQ)}`,
+        );
+        const firstSlug = String(sr.items?.[0]?.slug || '').trim();
+        if (firstSlug && firstSlug !== cleanSlug) {
+          const data = await resolveAndLoadKomiku(firstSlug);
+          setCached(cacheKey, data, 10 * 60 * 1000);
+          res.json({data});
+          return;
+        }
+        res.status(404).json({error: 'Komik tidak ditemukan di sumber'});
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Gagal memuat detail manga',
+        });
+      }
     }
   });
 
@@ -3978,66 +4096,87 @@ async function startServer() {
       return;
     }
 
-    // Komiku Sub Indo chapter reader handler
-    const cleanSlug = rawSlug.replace(/[^a-z0-9-]/gi, '');
-    try {
-      const html = await fetchKomikuText(`${KOMIKU_ORIGIN}/${cleanSlug}/`, 12000);
-      const bacaIdx = html.indexOf('id="Baca_Komik"');
-      if (bacaIdx < 0) throw new Error('Halaman baca tidak ditemukan untuk chapter ini');
-      const endSection = html.indexOf('</section>', bacaIdx);
-      const section = html.slice(bacaIdx, endSection > bacaIdx ? endSection : bacaIdx + 40000);
+    // Komiku.to chapter reader handler (supports both "kt:comicSlug:chapterSlug" and legacy "comic-chapter-123")
+    let comicSlug = '';
+    let chapterSlug = '';
+    if (rawSlug.startsWith('kt:')) {
+      const parts = rawSlug.split(':');
+      comicSlug = (parts[1] || '').replace(/[^a-z0-9-]/gi, '');
+      chapterSlug = (parts[2] || '').replace(/[^a-z0-9.-]/gi, '');
+    } else {
+      const legacyMatch = rawSlug.match(/^(.+?)-(chapter-[\d.-]+)$/i);
+      if (legacyMatch) {
+        comicSlug = legacyMatch[1].replace(/-id$/i, '').replace(/[^a-z0-9-]/gi, '');
+        chapterSlug = legacyMatch[2].replace(/[^a-z0-9.-]/gi, '');
+      }
+    }
 
-      const rawImgs = [
-        ...section.matchAll(/<img[^>]+(?:data-src|src)="([^"]+)"/gi),
-      ].map((m) => decodeHtmlEntities(m[1]));
+    if (!comicSlug || !chapterSlug) {
+      res.status(404).json({error: 'Format chapter tidak valid atau sudah kadaluarsa'});
+      return;
+    }
+
+    const fetchKomikuChapterData = async (targetComic: string, targetChapter: string) => {
+      const json = await fetchKomikuJson<{nodes?: Array<{data?: unknown}>}>(
+        `${KOMIKU_ORIGIN}/manga/${targetComic}/${targetChapter}/__data.json`,
+        12000,
+      );
+      const lastNode = Array.isArray(json.nodes) ? json.nodes[json.nodes.length - 1] : undefined;
+      const decoded = decodeSvelteDevalue(lastNode?.data);
+      const chObj = (decoded.chapter || {}) as Record<string, unknown>;
+      const comicObj = (chObj.comic || {}) as Record<string, unknown>;
+      const pagesWrap = (decoded.pages || {}) as {pages?: Array<{src?: string}>};
+      const rawPages = Array.isArray(pagesWrap.pages) ? pagesWrap.pages : [];
 
       const pages: Array<{url: string; directUrl: string}> = [];
       const seenImg = new Set<string>();
-      for (const raw of rawImgs) {
-        if (!raw) continue;
-        if (
-          /opening\.|closing\.|iklan|banner|logo|avatar|loading\.|blank\.|spacer\.|gif$/i.test(raw)
-        ) {
-          continue;
-        }
-        const abs = raw.startsWith('//')
-          ? `https:${raw}`
-          : raw.startsWith('/')
-            ? `${KOMIKU_ORIGIN}${raw}`
-            : raw;
-        if (seenImg.has(abs)) continue;
-        seenImg.add(abs);
-        pages.push({url: toProxyImg(abs), directUrl: abs});
+      for (const p of rawPages) {
+        const src = String(p?.src || '').trim();
+        if (!src || seenImg.has(src)) continue;
+        seenImg.add(src);
+        pages.push({url: toProxyImg(src), directUrl: src});
       }
 
-      const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-      const prevMatch =
-        html.match(/<a[^>]+href="([^"]+)"[^>]*aria-label="Prev"/i) ||
-        html.match(/<a[^>]+aria-label="Prev"[^>]*href="([^"]+)"/i);
-      const nextMatch =
-        html.match(/<a[^>]+href="([^"]+)"[^>]*aria-label="Next"/i) ||
-        html.match(/<a[^>]+aria-label="Next"[^>]*href="([^"]+)"/i);
-      const listMatch =
-        html.match(/<a[^>]+href="([^"]*\/manga\/[^"]+)"[^>]*aria-label="List"/i) ||
-        html.match(/<a[^>]+aria-label="List"[^>]*href="([^"]*\/manga\/[^"]+)"/i);
-      const mangaBreadcrumbMatch = html.match(/<a[^>]+href="[^"]*\/manga\/([^"/]+)\/"[^>]*>([^<]+)<\/a>/i);
+      if (pages.length === 0) return null;
 
-      const rawTitle = h1Match ? stripHtmlTags(h1Match[1]) : cleanSlug.replace(/-/g, ' ');
-      const data = {
-        slug: cleanSlug,
-        title: rawTitle,
-        mangaSlug: listMatch
-          ? extractSlugFromKomikuUrl(listMatch[1])
-          : mangaBreadcrumbMatch?.[1] || '',
-        mangaTitle: mangaBreadcrumbMatch ? stripHtmlTags(mangaBreadcrumbMatch[2]) : rawTitle.split(/chapter/i)[0].trim(),
-        prevSlug: prevMatch ? extractSlugFromKomikuUrl(prevMatch[1]) : undefined,
-        nextSlug: nextMatch ? extractSlugFromKomikuUrl(nextMatch[1]) : undefined,
+      const prevObj = chObj.prev as {slug?: string} | null | undefined;
+      const nextObj = chObj.next as {slug?: string} | null | undefined;
+      const resolvedComicSlug = String(comicObj.slug || targetComic);
+      const chNum = chObj.number !== undefined && chObj.number !== null ? String(chObj.number) : targetChapter;
+
+      return {
+        slug: `kt:${resolvedComicSlug}:${targetChapter}`,
+        title: `Chapter ${chNum}`,
+        mangaSlug: resolvedComicSlug,
+        mangaTitle: String(comicObj.title || resolvedComicSlug),
+        prevSlug: prevObj?.slug ? `kt:${resolvedComicSlug}:${prevObj.slug}` : undefined,
+        nextSlug: nextObj?.slug ? `kt:${resolvedComicSlug}:${nextObj.slug}` : undefined,
         pages,
         source: 'komiku',
       };
-      if (pages.length > 0) {
-        setCached(cacheKey, data, 15 * 60 * 1000);
+    };
+
+    try {
+      let data = await fetchKomikuChapterData(comicSlug, chapterSlug).catch(() => null);
+      if (!data) {
+        const searchQ = comicSlug.replace(/-id$/i, '').replace(/-/g, ' ').trim();
+        if (searchQ) {
+          const sr = await fetchKomikuJson<{items?: Array<Record<string, unknown>>}>(
+            `${KOMIKU_API_ORIGIN}/search?q=${encodeURIComponent(searchQ)}`,
+          ).catch(() => ({items: []}));
+          const altSlug = String(sr.items?.[0]?.slug || '').trim();
+          if (altSlug && altSlug !== comicSlug) {
+            data = await fetchKomikuChapterData(altSlug, chapterSlug).catch(() => null);
+          }
+        }
       }
+
+      if (!data) {
+        res.status(404).json({error: 'Halaman gambar chapter tidak tersedia'});
+        return;
+      }
+
+      setCached(cacheKey, data, 15 * 60 * 1000);
       res.json({data});
     } catch (err) {
       res.status(502).json({

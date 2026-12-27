@@ -7,6 +7,16 @@ import type {
   ScheduleDayGroup,
 } from '../types/anime';
 import {apiRequestJson} from './apiBase';
+import {
+  isNativeAnimeSupported,
+  nativeFetchAnimeByGenre,
+  nativeFetchAnimeDetail,
+  nativeFetchCatalog,
+  nativeFetchEpisodeDetail,
+  nativeFetchHomeFeed,
+  nativeFetchSchedule,
+  nativeSearchAnime,
+} from './nativeAnimeApi';
 
 async function fetchJson<T>(url: string): Promise<T> {
   const res = await apiRequestJson<T & {error?: string}>(url);
@@ -20,6 +30,9 @@ export async function fetchHomeFeed(): Promise<{
   popularToday: HomeAnimeItem[];
   latestRelease: HomeAnimeItem[];
 }> {
+  if (isNativeAnimeSupported()) {
+    return nativeFetchHomeFeed();
+  }
   const res = await fetchJson<{
     data: {popularToday: HomeAnimeItem[]; latestRelease: HomeAnimeItem[]};
   }>('/api/anime/home');
@@ -27,6 +40,9 @@ export async function fetchHomeFeed(): Promise<{
 }
 
 export async function fetchSchedule(): Promise<ScheduleDayGroup[]> {
+  if (isNativeAnimeSupported()) {
+    return nativeFetchSchedule();
+  }
   const res = await fetchJson<{data: ScheduleDayGroup[]}>('/api/anime/schedule');
   return res.data;
 }
@@ -36,10 +52,16 @@ export async function fetchCatalog(): Promise<{
   letters: string[];
   sections: CatalogSection[];
 }> {
+  if (isNativeAnimeSupported()) {
+    return nativeFetchCatalog();
+  }
   return fetchJson('/api/anime/catalog');
 }
 
 export async function searchAnime(query: string): Promise<CatalogAnimeItem[]> {
+  if (isNativeAnimeSupported()) {
+    return nativeSearchAnime(query);
+  }
   const res = await fetchJson<{data: CatalogAnimeItem[]}>(
     `/api/anime/search?q=${encodeURIComponent(query)}`,
   );
@@ -47,6 +69,9 @@ export async function searchAnime(query: string): Promise<CatalogAnimeItem[]> {
 }
 
 export async function fetchAnimeByGenre(genre: string): Promise<CatalogAnimeItem[]> {
+  if (isNativeAnimeSupported()) {
+    return nativeFetchAnimeByGenre(genre);
+  }
   const res = await fetchJson<{data: CatalogAnimeItem[]}>(
     `/api/anime/genre/${encodeURIComponent(genre)}`,
   );
@@ -54,6 +79,9 @@ export async function fetchAnimeByGenre(genre: string): Promise<CatalogAnimeItem
 }
 
 export async function fetchAnimeDetail(slug: string): Promise<{slug: string; details: AnimeDetail}> {
+  if (isNativeAnimeSupported()) {
+    return nativeFetchAnimeDetail(slug);
+  }
   const res = await fetchJson<{slug: string; data: AnimeDetail}>(
     `/api/anime/detail/${encodeURIComponent(slug)}`,
   );
@@ -61,6 +89,9 @@ export async function fetchAnimeDetail(slug: string): Promise<{slug: string; det
 }
 
 export async function fetchEpisodeDetail(episodeSlug: string): Promise<EpisodeDetail> {
+  if (isNativeAnimeSupported()) {
+    return nativeFetchEpisodeDetail(episodeSlug);
+  }
   const res = await fetchJson<{data: EpisodeDetail}>(
     `/api/anime/episode/${encodeURIComponent(episodeSlug)}`,
   );

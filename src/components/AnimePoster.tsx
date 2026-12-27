@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {Film} from 'lucide-react';
-import {apiUrl} from '../lib/apiBase';
+import {API_BASE_URL, apiUrl} from '../lib/apiBase';
+import {isNativeCapacitorApp} from '../lib/nativeBridge';
 
 interface AnimePosterProps {
   src?: string;
@@ -10,11 +11,12 @@ interface AnimePosterProps {
 
 export function AnimePoster({src, alt, className = ''}: AnimePosterProps) {
   const [stage, setStage] = useState<'direct' | 'proxy' | 'fallback'>(src ? 'direct' : 'fallback');
+  const canUseProxy = !isNativeCapacitorApp() || Boolean(API_BASE_URL);
 
   const resolvedSrc =
     stage === 'direct'
       ? src
-      : stage === 'proxy' && src
+      : stage === 'proxy' && src && canUseProxy
         ? apiUrl(`/api/img?url=${encodeURIComponent(src)}`)
         : undefined;
 

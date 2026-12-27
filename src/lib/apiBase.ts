@@ -13,7 +13,10 @@ interface CapacitorHttpPlugin {
   }) => Promise<CapacitorHttpResponse>;
 }
 
-const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const _RAW_ENV_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const RAW_API_BASE = /^https?:\/\/wajikanime-stream\.ai\.studio$/i.test(_RAW_ENV_BASE)
+  ? ''
+  : _RAW_ENV_BASE;
 
 export const API_BASE_URL = RAW_API_BASE;
 
