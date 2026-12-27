@@ -32,7 +32,7 @@ export function MangaHomeView({
 
   if (loading && !data) {
     return (
-      <div className="space-y-6 pb-28 pt-4">
+      <div className="space-y-6 pb-10 pt-4">
         <div className="h-56 sm:h-72 w-full animate-pulse rounded-3xl bg-white/[0.06]" />
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-3">
           {Array.from({length: 6}).map((_, i) => (
@@ -48,7 +48,7 @@ export function MangaHomeView({
 
   if (error && !data) {
     return (
-      <div className="pb-28 pt-8">
+      <div className="pb-10 pt-8">
         <div className="liquid-glass rounded-3xl p-8 text-center">
           <BookOpen className="mx-auto h-10 w-10 text-sky-400" />
           <h2 className="mt-3 font-display text-lg font-bold text-white">Gagal memuat katalog Manga</h2>
@@ -74,7 +74,7 @@ export function MangaHomeView({
   const featured = hot[0] || recommended[0] || latest[0];
 
   return (
-    <div className="space-y-7 pb-28 pt-4">
+    <div className="space-y-7 pb-10 pt-4">
       {/* Hero Banner */}
       {featured && (
         <section className="relative overflow-hidden rounded-3xl border border-sky-400/20 bg-[#0d111d]">

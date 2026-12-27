@@ -69,25 +69,25 @@
       rgba(255, 255, 255, 0.035) 50%,
       rgba(255, 255, 255, 0.08) 100%
     ),
-    rgba(12, 12, 20, 0.99);
-  border: 1px solid rgba(255, 255, 255, 0.24);
+    rgba(12, 12, 20, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
-    0 10px 24px -8px rgba(0, 0, 0, 0.78),
-    inset 0 1px 1px rgba(255, 255, 255, 0.34);
+    0 6px 14px -6px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .liquid-glass-orange {
   position: relative;
   background: linear-gradient(
     135deg,
-    rgba(251, 146, 60, 0.92) 0%,
-    rgba(249, 115, 22, 0.88) 50%,
-    rgba(234, 88, 12, 0.94) 100%
+    rgba(251, 146, 60, 0.94) 0%,
+    rgba(249, 115, 22, 0.9) 50%,
+    rgba(234, 88, 12, 0.95) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.34);
   box-shadow:
-    0 8px 20px -6px rgba(249, 115, 22, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    0 4px 12px -4px rgba(249, 115, 22, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
 /* Animated Galaxy Name Gradient for Premium Members */
@@ -107,17 +107,13 @@
   background-image: linear-gradient(
     90deg,
     #38bdf8 0%,
-    #a855f7 22%,
-    #f472b6 44%,
-    #60a5fa 66%,
-    #c084fc 84%,
-    #38bdf8 100%
+    #a855f7 36%,
+    #f472b6 68%,
+    #60a5fa 100%
   );
-  background-size: 260% 260%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: galaxy-shimmer 5.5s ease-in-out infinite;
 }
 
 /* Cinematic Moving Anime Banner Motion */
@@ -187,11 +183,15 @@
 }
 
 .legend-ring-glow {
-  animation: legend-glow-pulse 2.8s ease-in-out infinite;
+  box-shadow:
+    0 0 10px rgba(251, 191, 36, 0.65),
+    0 0 18px rgba(249, 115, 22, 0.32);
 }
 
 .epic-ring-glow {
-  animation: epic-glow-pulse 3.4s ease-in-out infinite;
+  box-shadow:
+    0 0 10px rgba(168, 85, 247, 0.55),
+    0 0 16px rgba(99, 102, 241, 0.25);
 }
 
 @keyframes obito-eye-awaken-spin {
@@ -720,8 +720,7 @@
 
 /* Applied classes */
 .legend-banner-kenburns {
-  animation: legend-kenburns-kf 8.5s ease-in-out infinite;
-  will-change: transform;
+  animation: legend-kenburns-kf 10s ease-in-out infinite;
 }
 
 .legend-banner-rim-spin {
@@ -739,24 +738,24 @@
     #fbbf24 285deg,
     #fde047 360deg
   );
-  animation: legend-spin-kf 4.2s linear infinite;
-  will-change: transform;
+  animation: legend-spin-kf 5s linear infinite;
 }
 
 .legend-banner-enter {
-  animation: legend-banner-enter-kf 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: legend-banner-enter-kf 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .legend-banner-aura {
-  animation: legend-banner-aura-kf 2.6s ease-in-out infinite;
+  box-shadow:
+    0 0 16px -2px rgba(251, 191, 36, 0.52),
+    0 0 28px -6px rgba(249, 115, 22, 0.35);
 }
 
 .legend-banner-enter-aura {
-  animation:
-    legend-banner-enter-kf 620ms cubic-bezier(0.22, 1, 0.36, 1) both,
-    legend-banner-aura-kf 2.6s ease-in-out 620ms infinite;
-  will-change: transform, opacity;
+  animation: legend-banner-enter-kf 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  box-shadow:
+    0 0 16px -2px rgba(251, 191, 36, 0.52),
+    0 0 28px -6px rgba(249, 115, 22, 0.35);
 }
 
 .legend-banner-rays {
@@ -765,8 +764,7 @@
     rgba(254, 240, 138, 0.24) 0deg 14deg,
     rgba(251, 191, 36, 0) 14deg 36deg
   );
-  animation: legend-spin-kf 16s linear infinite;
-  will-change: transform;
+  animation: legend-spin-kf 18s linear infinite;
 }
 
 .legend-banner-flash {
@@ -776,8 +774,7 @@
     rgba(251, 191, 36, 0.5) 40%,
     rgba(249, 115, 22, 0) 76%
   );
-  animation: legend-banner-flash-kf 850ms ease-out both;
-  will-change: opacity;
+  animation: legend-banner-flash-kf 780ms ease-out both;
 }
 
 .legend-banner-sheen,
@@ -790,8 +787,7 @@
     rgba(251, 191, 36, 0.28) 68%,
     rgba(255, 255, 255, 0) 100%
   );
-  animation: legend-sheen-bold-kf 3.4s ease-in-out infinite;
-  will-change: transform, opacity;
+  animation: legend-sheen-bold-kf 4s ease-in-out infinite;
 }
 
 .legend-mini-sheen {
@@ -801,8 +797,7 @@
     rgba(254, 249, 195, 0.55) 50%,
     rgba(255, 255, 255, 0) 100%
   );
-  animation: legend-sheen-sweep-kf 3.6s ease-in-out infinite;
-  will-change: transform, opacity;
+  animation: legend-sheen-sweep-kf 4.2s ease-in-out infinite;
 }
 
 .legend-avatar-shimmer {
@@ -812,19 +807,16 @@
     rgba(255, 255, 255, 0.65) 50%,
     rgba(255, 255, 255, 0) 100%
   );
-  animation: legend-sheen-bold-kf 3.2s ease-in-out infinite;
-  will-change: transform, opacity;
+  animation: legend-sheen-bold-kf 3.8s ease-in-out infinite;
 }
 
 .legend-char-enter {
-  animation: legend-char-emerge-kf 880ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: legend-char-emerge-kf 780ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .legend-char-idle,
 .legend-avatar-float {
-  animation: legend-avatar-float-kf 2.8s ease-in-out infinite;
-  will-change: transform;
+  animation: legend-avatar-float-kf 3.4s ease-in-out infinite;
 }
 
 .legend-avatar-orbit {
@@ -837,46 +829,37 @@
     #f59e0b,
     #fde047
   );
-  animation: legend-spin-kf 2.8s linear infinite;
-  will-change: transform;
+  animation: legend-spin-kf 3.6s linear infinite;
 }
 
 .legend-avatar-orbit-outer {
-  animation: legend-spin-reverse-kf 6.5s linear infinite;
-  will-change: transform;
+  animation: legend-spin-reverse-kf 7.5s linear infinite;
 }
 
 .legend-shockwave-loop {
-  border: 2.5px solid rgba(254, 240, 138, 0.92);
-  box-shadow: 0 0 22px rgba(251, 191, 36, 0.85);
-  animation: legend-shockwave-loop-kf 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-  will-change: transform, opacity;
+  border: 2px solid rgba(254, 240, 138, 0.85);
+  animation: legend-shockwave-loop-kf 3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .legend-avatar-burst {
-  border: 3px solid rgba(254, 240, 138, 0.96);
-  box-shadow: 0 0 28px rgba(251, 191, 36, 0.95);
-  animation: legend-avatar-burst-kf 960ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
+  border: 2.5px solid rgba(254, 240, 138, 0.92);
+  animation: legend-avatar-burst-kf 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .legend-spark {
-  background: radial-gradient(circle, #ffffff 0%, #fef08a 38%, #fbbf24 68%, rgba(251, 191, 36, 0) 100%);
-  box-shadow: 0 0 10px rgba(253, 224, 71, 0.9);
-  animation: legend-spark-float-kf 2.2s ease-out infinite;
-  will-change: transform, opacity;
+  background: radial-gradient(circle, #ffffff 0%, #fef08a 40%, #fbbf24 72%, rgba(251, 191, 36, 0) 100%);
+  animation: legend-spark-float-kf 2.6s ease-out infinite;
 }
 
 .legend-gacha-reveal {
-  animation: legend-gacha-reveal-kf 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: legend-gacha-reveal-kf 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .legend-gacha-reveal-aura {
-  animation:
-    legend-gacha-reveal-kf 620ms cubic-bezier(0.22, 1, 0.36, 1) both,
-    legend-banner-aura-kf 2.6s ease-in-out 620ms infinite;
-  will-change: transform, opacity;
+  animation: legend-gacha-reveal-kf 540ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  box-shadow:
+    0 0 18px -2px rgba(251, 191, 36, 0.55),
+    0 0 28px -6px rgba(249, 115, 22, 0.38);
 }
 
 /* Cut-In Reveal Overlay classes */

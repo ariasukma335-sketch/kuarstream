@@ -32,7 +32,7 @@ export const RARITY_META: Record<RarityTier, RarityMeta> = {
     weight: 50,
     badgeClass: 'border-zinc-400/40 bg-zinc-800/80 text-zinc-200',
     bannerBorderClass: 'border-zinc-400/30',
-    avatarRingClass: 'ring-2 ring-zinc-300/55 shadow-[0_0_18px_rgba(161,161,170,0.28)]',
+    avatarRingClass: 'ring-2 ring-zinc-300/60',
     cardBorderClass: 'border-zinc-400/25',
     textClass: 'text-zinc-300',
     glowClass: 'bg-zinc-400/15',
@@ -43,11 +43,11 @@ export const RARITY_META: Record<RarityTier, RarityMeta> = {
     label: 'Rare',
     weight: 30,
     badgeClass:
-      'border-sky-400/60 bg-sky-500/25 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)]',
+      'border-sky-400/60 bg-sky-500/25 text-sky-100',
     bannerBorderClass:
-      'border-sky-400/50 shadow-[0_0_24px_-6px_rgba(56,189,248,0.45)]',
+      'border-sky-400/55',
     avatarRingClass:
-      'ring-[3px] ring-sky-400/85 shadow-[0_0_26px_rgba(56,189,248,0.6)]',
+      'ring-[3px] ring-sky-400/85',
     cardBorderClass: 'border-sky-400/40',
     textClass: 'text-sky-300',
     glowClass: 'bg-sky-500/20',
@@ -58,9 +58,9 @@ export const RARITY_META: Record<RarityTier, RarityMeta> = {
     label: 'Epic',
     weight: 15,
     badgeClass:
-      'border-violet-400/70 bg-violet-500/30 text-violet-100 shadow-[0_0_16px_rgba(168,85,247,0.48)]',
+      'border-violet-400/70 bg-violet-500/30 text-violet-100',
     bannerBorderClass:
-      'border-violet-400/60 shadow-[0_0_28px_-6px_rgba(168,85,247,0.55)]',
+      'border-violet-400/65',
     avatarRingClass: 'epic-ring-glow ring-[3px] ring-violet-400/95',
     cardBorderClass: 'border-violet-400/45',
     textClass: 'text-violet-300',
@@ -72,9 +72,9 @@ export const RARITY_META: Record<RarityTier, RarityMeta> = {
     label: 'Legendary',
     weight: 5,
     badgeClass:
-      'border-amber-300/85 bg-gradient-to-r from-amber-500/85 via-orange-500/80 to-rose-500/80 text-white shadow-[0_0_18px_rgba(251,191,36,0.6)]',
+      'border-amber-300/85 bg-gradient-to-r from-amber-500/85 via-orange-500/80 to-rose-500/80 text-white',
     bannerBorderClass:
-      'border-amber-300/70 shadow-[0_0_32px_-4px_rgba(251,191,36,0.55)]',
+      'border-amber-300/75 shadow-[0_0_14px_-2px_rgba(251,191,36,0.4)]',
     avatarRingClass: 'legend-ring-glow ring-[3px] ring-amber-300',
     cardBorderClass: 'border-amber-300/55',
     textClass: 'text-amber-300',

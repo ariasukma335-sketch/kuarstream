@@ -78,7 +78,7 @@ export function MangaCatalogView({
   };
 
   return (
-    <div className="space-y-5 pb-28 pt-4">
+    <div className="space-y-5 pb-10 pt-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {showBack && (

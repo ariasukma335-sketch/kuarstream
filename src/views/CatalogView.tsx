@@ -104,7 +104,7 @@ export function CatalogView({initialGenre, onBack, onNavigate}: CatalogViewProps
   }, [genreItems, filterQuery]);
 
   return (
-    <div className="space-y-5 pb-28 pt-3">
+    <div className="space-y-5 pb-10 pt-3">
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">

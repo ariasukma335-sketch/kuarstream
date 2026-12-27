@@ -102,7 +102,7 @@ export function HomeView({
 
   if (loading && popularToday.length === 0 && latestRelease.length === 0) {
     return (
-      <div className="space-y-5 pb-24 pt-4">
+      <div className="space-y-5 pb-10 pt-4">
         <div className="h-14 animate-pulse rounded-2xl bg-white/[0.08]" />
         <div className="h-64 sm:h-80 animate-pulse rounded-3xl bg-white/[0.08]" />
         <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
@@ -134,7 +134,7 @@ export function HomeView({
   }
 
   return (
-    <div className="space-y-6 pb-28 pt-3">
+    <div className="space-y-6 pb-10 pt-3">
       {/* Top Minigame Banner */}
       <button
         type="button"

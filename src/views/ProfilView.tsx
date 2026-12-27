@@ -224,7 +224,7 @@ export function ProfilView({
   const showLegendAvatarFx = avatarRarity === 'Legend' && settings.legendEffects;
 
   return (
-    <div className="space-y-4 pb-28 pt-3">
+    <div className="space-y-4 pb-10 pt-3">
       {/* Banner Header with Top-Right Rarity Pill & Settings Gear Button */}
       <ProfileBanner
         bannerId={profile.bannerId}

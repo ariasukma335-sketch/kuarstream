@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AuthModal} from './components/AuthModal';
-import {FloatingBottomNav} from './components/FloatingBottomNav';
+import {FloatingSideNav} from './components/FloatingSideNav';
 import {FriendProfileModal} from './components/FriendProfileModal';
 import {LoadingScreen} from './components/LoadingScreen';
 import {MinigameModal} from './components/MinigameModal';
@@ -258,7 +258,7 @@ export default function App() {
   }, [isClosing]);
 
   const activeTab = currentRoute.name === 'tabs' ? currentRoute.tab : undefined;
-  const showBottomNav = currentRoute.name === 'tabs';
+  const showSideNav = currentRoute.name === 'tabs';
   const isMangaReader = currentRoute.name === 'manga-reader';
   const isMangaMode = contentMode === 'manga';
   const isOverlayRoute = currentRoute.name !== 'tabs';
@@ -531,8 +531,8 @@ export default function App() {
         )}
       </main>
 
-      {showBottomNav && activeTab && (
-        <FloatingBottomNav
+      {showSideNav && activeTab && (
+        <FloatingSideNav
           activeTab={activeTab}
           contentMode={contentMode}
           onNavigate={navigate}

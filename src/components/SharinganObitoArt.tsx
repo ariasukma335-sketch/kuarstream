@@ -180,8 +180,8 @@ export function SharinganObitoArt({
 
           {/* Subtle inner iris depth shadow & glossy eye reflection (fixed, does not spin) */}
           <div className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle,transparent_58%,rgba(0,0,0,0.42)_100%)]" />
-          <div className="pointer-events-none absolute left-[20%] top-[16%] h-[11%] w-[19%] -rotate-25 rounded-full bg-white/32 blur-[1.5px]" />
-          <div className="pointer-events-none absolute right-[22%] bottom-[20%] h-[5.5%] w-[9%] rounded-full bg-rose-200/20 blur-[1px]" />
+          <div className="pointer-events-none absolute left-[20%] top-[16%] h-[11%] w-[19%] -rotate-25 rounded-full bg-white/25" />
+          <div className="pointer-events-none absolute right-[22%] bottom-[20%] h-[5.5%] w-[9%] rounded-full bg-rose-200/15" />
         </div>
       </div>
 

@@ -119,7 +119,7 @@ export function GlobalChatView({
   };
 
   return (
-    <section className="mx-auto flex max-w-3xl flex-col pb-28 pt-4 sm:pt-6">
+    <section className="mx-auto flex max-w-3xl flex-col pb-8 pt-4 sm:pt-6">
       {/* Header */}
       <div className="liquid-glass mb-3 flex items-center justify-between gap-3 rounded-3xl px-4 py-3.5 sm:px-5">
         <div className="flex items-center gap-3 min-w-0">
@@ -141,7 +141,7 @@ export function GlobalChatView({
       </div>
 
       {/* Chat Messages Feed */}
-      <div className="liquid-glass flex h-[calc(100vh-290px)] min-h-[360px] max-h-[620px] flex-col overflow-hidden rounded-3xl">
+      <div className="liquid-glass flex h-[calc(100dvh-210px)] min-h-[360px] max-h-[680px] flex-col overflow-hidden rounded-3xl">
         <div className="flex-1 space-y-2.5 overflow-y-auto p-3.5 sm:p-4">
           {loading ? (
             <div className="flex h-full items-center justify-center">

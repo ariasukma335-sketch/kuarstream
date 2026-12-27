@@ -22,7 +22,7 @@ export function MangaKoleksiView({
   const [subTab, setSubTab] = useState<'tersimpan' | 'riwayat'>('tersimpan');
 
   return (
-    <div className="space-y-5 pb-28 pt-4">
+    <div className="space-y-5 pb-10 pt-4">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="font-display text-xl font-bold text-white">Koleksi Manga</h1>

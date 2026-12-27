@@ -34,7 +34,6 @@ export function TopHeader({
 }: TopHeaderProps) {
   const isManga = contentMode === 'manga';
   const accentText = isManga ? 'text-sky-400' : 'text-orange-400';
-  const accentActive = isManga ? 'text-sky-400 font-semibold' : 'text-orange-400 font-semibold';
 
   const initial = profile.name.trim().charAt(0).toUpperCase() || 'K';
   const avatarSrc = resolveAvatarSrc({
@@ -92,59 +91,7 @@ export function TopHeader({
           {profile.isPremium && <VerifiedBadge size="sm" />}
         </button>
 
-        {/* Zone 2: Desktop Navigation Links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400">
-          <button
-            type="button"
-            onClick={() => onNavigate({name: 'tabs', tab: 'beranda'})}
-            className={`min-h-[44px] whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              currentTab === 'beranda' ? accentActive : ''
-            }`}
-          >
-            {isManga ? 'Beranda Manga' : 'Beranda'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate({name: 'tabs', tab: 'katalog'})}
-            className={`min-h-[44px] whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              currentTab === 'katalog' ? accentActive : ''
-            }`}
-          >
-            {isManga ? 'Katalog Manga' : 'Katalog Anime'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate({name: 'tabs', tab: 'chat'})}
-            className={`min-h-[44px] whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              currentTab === 'chat' ? accentActive : ''
-            }`}
-          >
-            Chat Global
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate({name: 'tabs', tab: 'koleksi'})}
-            className={`min-h-[44px] whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              currentTab === 'koleksi' ? accentActive : ''
-            }`}
-          >
-            Koleksi
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate({name: 'tabs', tab: 'profil'})}
-            className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:text-white ${
-              currentTab === 'profil' ? accentActive : ''
-            }`}
-          >
-            <span>
-              {levelInfo.rank} (Lv.{levelInfo.level})
-            </span>
-            {profile.isPremium && <VerifiedBadge size="sm" />}
-          </button>
-        </nav>
-
-        {/* Zone 3: Search, Auth, Anime/Manga Switcher (right next to Bell!), Bell */}
+        {/* Zone 2: Search, Auth, Anime/Manga Switcher (right next to Bell!), Bell */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
